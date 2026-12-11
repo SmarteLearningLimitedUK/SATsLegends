@@ -64,6 +64,12 @@ final class MathariaUITests: XCTestCase {
         print("QA_HIERARCHY welcome-before: \(app.debugDescription.prefix(7000))")
         skipOpening()
         print("QA_HIERARCHY welcome-after: \(app.debugDescription.prefix(7000))")
+        let start = button("Start adventure")
+        if start.exists && start.isHittable {
+            start.tap()
+            _ = app.webViews.buttons["View levels"].firstMatch.waitForExistence(timeout: 8)
+            print("QA_HIERARCHY normal-start: \(app.debugDescription.prefix(7000))")
+        }
         app.terminate()
         launch("/island/2", orientation: .portrait)
         let carousel = button("Next game").waitForExistence(timeout: 8)

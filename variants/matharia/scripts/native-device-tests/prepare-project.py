@@ -49,7 +49,7 @@ if args.gameplay_access_fixture:
         if ProcessInfo.processInfo.arguments.contains("--matharia-native-ui-test"),
            let access = ProcessInfo.processInfo.environment["MATHARIA_QA_ACCESS"],
            ["locked", "unlocked"].contains(access) {
-            NSLog("Matharia QA: simulator status %@", access)
+            MathariaQATrace.record("native status " + access)
             call.resolve(["active": access == "unlocked", "configured": true, "plans": [],
                           "expiresAt": Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000])
             return
@@ -115,16 +115,27 @@ if args.scope == 'rotation' or args.gameplay_access_fixture:
     """
     if args.gameplay_access_fixture:
         trace_js = """
-              const readScreen=(event,detail='')=>window.webkit.messageHandlers.mathariaQaTrace.postMessage(JSON.stringify({event,path:location.pathname,detail,width:innerWidth,height:innerHeight,stage:document.querySelector('[data-screen-stage]')?.className,text:document.body?.innerText.slice(0,380),buttons:[...document.querySelectorAll('button')].slice(0,12).map(x=>x.getAttribute('aria-label')||x.textContent?.slice(0,40))}));
-              window.addEventListener('error',e=>readScreen('error',e.message||e.target?.tagName||''),true);
+              const readScreen=(event,detail='')=>window.webkit.messageHandlers.mathariaQaTrace.postMessage(JSON.stringify({event,path:location.pathname,detail,protocol:location.protocol,width:innerWidth,height:innerHeight,bodyClass:document.body?.className,inert:document.querySelector('[inert]')?.className,ready:document.readyState,rootChildren:document.getElementById('root')?.childElementCount,stage:document.querySelector('.app-viewport')?.className,text:document.body?.innerText.slice(0,380),buttons:[...document.querySelectorAll('button')].slice(0,12).map(x=>x.getAttribute('aria-label')||x.textContent?.slice(0,40))}));
+              window.addEventListener('error',e=>readScreen('error',e.message||e.target?.src||e.target?.href||e.target?.tagName||''),true);
+              window.addEventListener('vite:preloadError',e=>readScreen('preload error',String(e.payload?.message||e.payload||'')));
+              const originalError=console.error.bind(console);console.error=(...args)=>{readScreen('console error',args.map(a=>String(a?.message||a)).join(' ').slice(0,500));originalError(...args)};
               window.addEventListener('unhandledrejection',e=>readScreen('rejected',String(e.reason?.message||e.reason).slice(0,250)));
               for(const milliseconds of [1200,5500,12000])setTimeout(()=>readScreen('screen'),milliseconds);
         """
     fixture = fixture.replace("if(location.protocol==='capacitor:'){", "if(location.protocol==='capacitor:'){" + trace_js.rstrip() + "\n")
     swift += """
 #if DEBUG && targetEnvironment(simulator)
-private final class MathariaQATrace: NSObject, WKScriptMessageHandler {
+final class MathariaQATrace: NSObject, WKScriptMessageHandler {
+    static func record(_ text: String) {
+        let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("matharia-simulator-trace.log")
+        if !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path, contents: nil) }
+        guard let handle = try? FileHandle(forWritingTo: file) else { return }
+        handle.seekToEndOfFile()
+        handle.write(Data((text + "\\n").utf8))
+        handle.closeFile()
+    }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        Self.record(String(describing: message.body))
         NSLog("Matharia QA: %@", String(describing: message.body))
     }
 }

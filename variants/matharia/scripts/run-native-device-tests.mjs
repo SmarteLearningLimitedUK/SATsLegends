@@ -164,6 +164,11 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       run('xcrun', ['xcresulttool', 'export', 'attachments', '--path', xcresult, '--output-path', join(out, 'screenshots')], {allowed: true});
     }
     run('xcrun', ['simctl', 'spawn', device, 'log', 'show', '--last', '15m', '--style', 'compact', '--predicate', 'process == "App" AND (eventMessage CONTAINS "Matharia access" OR eventMessage CONTAINS "Matharia QA:" OR messageType == error)'], {log: 'app-system.log', allowed: true});
+    if (result.gameplayAccessFixture) {
+      const container = run('xcrun', ['simctl','get_app_container',device,manifest.bundleId,'data'], {allowed:true});
+      const trace = join(container.stdout,'Documents','matharia-simulator-trace.log');
+      if (container.status===0 && existsSync(trace)) writeFileSync(join(out,'gameplay-view.log'),readFileSync(trace));
+    }
     result.expectedTests = result.diagnosticOnly ? 1 : expectedTestCount(cases.length, scope);
     const complete = result.diagnosticOnly
       ? result.tests?.totalTestCount === 1 && result.tests?.passedTests === 1 && result.tests?.skippedTests === 0
