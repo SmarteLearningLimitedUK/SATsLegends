@@ -54,8 +54,31 @@ final class MathariaUITests: XCTestCase {
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 35), "Native web view failed to load")
     }
 
+    private func skipOpening() {
+        let skip = button("Skip intro")
+        if skip.waitForExistence(timeout: 8), skip.isHittable { skip.tap() }
+    }
+
+    func inspectReadinessScreens() {
+        launch("/play", orientation: .portrait)
+        print("QA_HIERARCHY welcome-before: \(app.debugDescription.prefix(7000))")
+        skipOpening()
+        print("QA_HIERARCHY welcome-after: \(app.debugDescription.prefix(7000))")
+        app.terminate()
+        launch("/island/2", orientation: .portrait)
+        let carousel = button("Next game").waitForExistence(timeout: 8)
+        print("QA_HIERARCHY island: \(app.debugDescription.prefix(8000))")
+        app.terminate()
+        launch("/game/1/7", orientation: .portrait)
+        dismissBriefings()
+        let game = button("Tips: how to play").waitForExistence(timeout: 8)
+        print("QA_HIERARCHY game: \(app.debugDescription.prefix(8000))")
+        XCTAssertTrue(carousel && game, "Canary could not reach an unlocked island or game")
+    }
+
     func testPortraitDefaultWhenLaunchedSideways() {
         launch("/play", orientation: .landscapeLeft)
+        skipOpening()
         XCTAssertTrue(button("Start adventure").waitForExistence(timeout: 35))
         assertInterfaceOrientation("portrait")
         XCUIDevice.shared.orientation = .landscapeRight
@@ -72,8 +95,8 @@ final class MathariaUITests: XCTestCase {
 
     private func exercise(route: String, title: String, orientation: String) throws {
         launch(route, orientation: orientation == "portrait" ? .portrait : .landscapeLeft)
-        XCTAssertTrue(button("Tips: how to play").waitForExistence(timeout: 35), "Game chrome absent; check entitlement, route or loading failure: \(title)")
         dismissBriefings()
+        XCTAssertTrue(button("Tips: how to play").waitForExistence(timeout: 35), "Game chrome absent; check entitlement, route or loading failure: \(title)")
         assertInterfaceOrientation(orientation)
         let scan = button("Scan the power cells")
         if scan.exists && scan.isEnabled && scan.isHittable { scan.tap() }
@@ -160,8 +183,8 @@ final class MathariaUITests: XCTestCase {
 
     func testLavaPathCompletesWithTouchKeypad() throws {
         launch("/game/6/3", orientation: .landscapeLeft)
-        XCTAssertTrue(button("Tips: how to play").waitForExistence(timeout: 35))
         dismissBriefings()
+        XCTAssertTrue(button("Tips: how to play").waitForExistence(timeout: 35))
         let promptPattern = try NSRegularExpression(pattern: #"Convert ([0-9,]+) (cm|m) into (cm|m)\."#)
         for step in 0..<10 {
             let counter = app.webViews.staticTexts["\(step)/10 safe crossings"].firstMatch
@@ -218,6 +241,7 @@ final class MathariaUITests: XCTestCase {
 
     func testWelcomeOpensNativeAdventure() {
         launch("/play", orientation: .portrait)
+        skipOpening()
         let start = button("Start adventure")
         XCTAssertTrue(start.waitForExistence(timeout: 25) && start.isHittable)
         capture("welcome")

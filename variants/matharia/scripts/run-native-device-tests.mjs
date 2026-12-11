@@ -55,6 +55,7 @@ async function main() {
   const candidateRoot = join(work, 'candidate');
   mkdirSync(candidateRoot);
   const result = {profile, requestedDeviceType: deviceTypes[profile], requestedRuntime: process.env.QA_IOS || 'latest',
+    diagnosticOnly: process.env.QA_CANARY_ONLY === '1',
     gameplayAccessFixture: process.env.QA_GAMEPLAY_ACCESS_FIXTURE === '1',
     scope, candidateSha256: manifest.sha256, ciCommit: process.env.GITHUB_SHA, ciRun: process.env.GITHUB_RUN_ID,
     startedAt: new Date().toISOString(), status: 'running', phase: 'candidate-verification', physicalDeviceVerified: false,
@@ -122,6 +123,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     result.phase = 'test-project-preparation';
     const prepare = fileURLToPath(new URL('./native-device-tests/prepare-project.py', import.meta.url));
     const fixtureArgs = result.gameplayAccessFixture ? ['--gameplay-access-fixture'] : [];
+    if (result.diagnosticOnly) fixtureArgs.push('--canary');
     run('python3', [prepare, candidateRoot, '--scope', scope, ...fixtureArgs]);
     const cases = JSON.parse(readFileSync(join(candidateRoot, 'selected-native-cases.json'), 'utf8'));
     writeFileSync(join(out, 'selected-cases.json'), JSON.stringify(cases, null, 2));
@@ -152,7 +154,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       video = spawn('xcrun', ['simctl', 'io', device, 'recordVideo', '--codec=h264', join(out, 'native-smoke.mp4')], {stdio: 'ignore'});
       video.on('error', error => {result.videoError = error.message;});
     }
-    const execution = run('xcodebuild', [...common, '-resultBundlePath', xcresult, '-parallel-testing-enabled', 'NO',
+    const filter = result.diagnosticOnly ? ['-only-testing:MathariaUITests/MathariaUITests/testReadinessScreens'] : [];
+    const execution = run('xcodebuild', [...common, ...filter, '-resultBundlePath', xcresult, '-parallel-testing-enabled', 'NO',
       '-maximum-concurrent-test-simulator-destinations', '1', 'test-without-building'], {log: 'tests.log', allowed: true, timeout: scope === 'rotation' ? 900000 : 6300000});
     result.testExitCode = execution.status;
     if (existsSync(xcresult)) {
@@ -161,10 +164,12 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       run('xcrun', ['xcresulttool', 'export', 'attachments', '--path', xcresult, '--output-path', join(out, 'screenshots')], {allowed: true});
     }
     run('xcrun', ['simctl', 'spawn', device, 'log', 'show', '--last', '15m', '--style', 'compact', '--predicate', 'process == "App" AND (eventMessage CONTAINS "Matharia access" OR eventMessage CONTAINS "Matharia QA:" OR messageType == error)'], {log: 'app-system.log', allowed: true});
-    result.expectedTests = expectedTestCount(cases.length, scope);
-    const complete = completeTestEvidence(result.tests, cases.length, scope);
+    result.expectedTests = result.diagnosticOnly ? 1 : expectedTestCount(cases.length, scope);
+    const complete = result.diagnosticOnly
+      ? result.tests?.totalTestCount === 1 && result.tests?.passedTests === 1 && result.tests?.skippedTests === 0
+      : completeTestEvidence(result.tests, cases.length, scope);
     result.status = execution.status === 0 && complete ? 'passed' : 'failed';
-    result.nativeUIFlowChecksPassed = result.status === 'passed';
+    result.nativeUIFlowChecksPassed = !result.diagnosticOnly && result.status === 'passed';
     if (result.status !== 'passed') throw Error('Native XCTest checks failed or required test evidence is incomplete; inspect xcresult and screenshots.');
   } catch (error) {
     if (result.status !== 'unavailable') result.status = 'failed';

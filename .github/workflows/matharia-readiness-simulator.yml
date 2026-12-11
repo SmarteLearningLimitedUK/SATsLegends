@@ -20,6 +20,7 @@ jobs:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke
       QA_GAMEPLAY_ACCESS_FIXTURE: 1
+      QA_CANARY_ONLY: 1
       QA_IOS: latest
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -48,5 +49,6 @@ jobs:
           path: |
             qa-artifacts/native-device-qa/**/*.json
             qa-artifacts/native-device-qa/**/*.log
+            qa-artifacts/native-device-qa/**/screenshots/*.txt
           retention-days: 14
           if-no-files-found: warn

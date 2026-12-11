@@ -8,6 +8,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('candidate', type=Path)
 parser.add_argument('--scope', choices=['smoke', 'games', 'all-tiers', 'rotation'], default='games')
 parser.add_argument('--gameplay-access-fixture', action='store_true')
+parser.add_argument('--canary', action='store_true')
 args = parser.parse_args()
 templates = Path(__file__).resolve().parent
 root = args.candidate.resolve()
@@ -29,6 +30,9 @@ else:
 assert selected, 'No catalogue cases selected.'
 source_name = 'MathariaRotationPromptTests.swift' if args.scope == 'rotation' else 'MathariaUITests.swift'
 source = (templates / source_name).read_text()
+if args.canary:
+    assert args.gameplay_access_fixture
+    source = source.replace('func inspectReadinessScreens()', 'func testReadinessScreens()')
 if args.gameplay_access_fixture:
     assert args.scope == 'smoke', 'The isolated access fixture is for gameplay smoke tests only.'
     marker = 'private let useGameplayAccessFixture = false'
@@ -45,6 +49,7 @@ if args.gameplay_access_fixture:
         if ProcessInfo.processInfo.arguments.contains("--matharia-native-ui-test"),
            let access = ProcessInfo.processInfo.environment["MATHARIA_QA_ACCESS"],
            ["locked", "unlocked"].contains(access) {
+            NSLog("Matharia QA: simulator status %@", access)
             call.resolve(["active": access == "unlocked", "configured": true, "plans": [],
                           "expiresAt": Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000])
             return
@@ -102,12 +107,19 @@ fixture = '''
         }
         #endif
 '''
-if args.scope == 'rotation':
+if args.scope == 'rotation' or args.gameplay_access_fixture:
     fixture = fixture.replace('let script = """', 'webView?.configuration.userContentController.add(MathariaQATrace(), name: "mathariaQaTrace")\n            let script = """')
     trace_js = """
               const trace=(event,target)=>{try{window.webkit.messageHandlers.mathariaQaTrace.postMessage(JSON.stringify({event,target,path:location.pathname,width:innerWidth,height:innerHeight,inert:document.getElementById('root')?.inert,guard:document.querySelector('[data-gameplay-orientation-gate]')?.getAttribute('data-required-orientation')}));}catch{}};
               for(const type of ['pointerdown','pointerup','pointercancel','click'])document.addEventListener(type,event=>{const node=event.target instanceof Element?event.target:null;const target=(node?.closest('button')?.textContent||node?.tagName||'unknown').slice(0,80);trace(type,target);if(type==='click')setTimeout(()=>trace('after click',target),300);},true);
     """
+    if args.gameplay_access_fixture:
+        trace_js = """
+              const readScreen=(event,detail='')=>window.webkit.messageHandlers.mathariaQaTrace.postMessage(JSON.stringify({event,path:location.pathname,detail,width:innerWidth,height:innerHeight,stage:document.querySelector('[data-screen-stage]')?.className,text:document.body?.innerText.slice(0,380),buttons:[...document.querySelectorAll('button')].slice(0,12).map(x=>x.getAttribute('aria-label')||x.textContent?.slice(0,40))}));
+              window.addEventListener('error',e=>readScreen('error',e.message||e.target?.tagName||''),true);
+              window.addEventListener('unhandledrejection',e=>readScreen('rejected',String(e.reason?.message||e.reason).slice(0,250)));
+              for(const milliseconds of [1200,5500,12000])setTimeout(()=>readScreen('screen'),milliseconds);
+        """
     fixture = fixture.replace("if(location.protocol==='capacitor:'){", "if(location.protocol==='capacitor:'){" + trace_js.rstrip() + "\n")
     swift += """
 #if DEBUG && targetEnvironment(simulator)
