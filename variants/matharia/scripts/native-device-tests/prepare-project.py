@@ -195,11 +195,11 @@ if args.scope == 'rotation' or args.gameplay_access_fixture:
                   return {label:(el.getAttribute('aria-label')||el.innerText||'').trim(),x:x/innerWidth,y:y/innerHeight,
                     enabled:!el.disabled&&!el.closest('[inert]'),hit:el.contains(hit)&&getComputedStyle(el).visibility==='visible'};
                 }).filter(Boolean);
-                const el=document.querySelector('[role=dialog] input[readonly],input[readonly]');
+                const el=document.querySelector('.sats-independent-pad[role=dialog] input[readonly][inputmode=none]');
                 const snapshot={route:location.pathname,width:innerWidth,height:innerHeight,
                   prompt:document.querySelector('[data-game-question]')?.innerText||'',
                   counter:document.querySelector('.lava-safe-counter')?.innerText?.trim()||'',
-                  body:document.body.innerText.trim().slice(0,1200),fieldValue:el?.value??'',
+                  body:document.body.innerText.trim().slice(0,1200),fieldValue:el?.value??null,
                   level1Label:document.querySelector('[data-level-difficulty="1"]')?.getAttribute('aria-label')||'',
                   gameKey:document.querySelector('[data-game-key]')?.getAttribute('data-game-key')||'',controls};
                 const serialized=JSON.stringify(snapshot);

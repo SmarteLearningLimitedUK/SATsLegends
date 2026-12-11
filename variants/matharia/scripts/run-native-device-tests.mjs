@@ -34,6 +34,8 @@ function expectedTestCount(gameCases, scope) {
 // loopback interface is bound, and the endpoint admits no writes or file paths.
 function serveCoordinateState(stateFile, readyFile) {
   const server = createServer((request, response) => {
+    response.setHeader('Connection', 'close');
+    response.setHeader('Cache-Control', 'no-store');
     if (request.method !== 'GET' || request.url !== '/state') {
       response.writeHead(404).end();
       return;
@@ -41,7 +43,7 @@ function serveCoordinateState(stateFile, readyFile) {
     try {
       const state = readFileSync(stateFile, 'utf8');
       JSON.parse(state);
-      response.writeHead(200, {'Content-Type':'application/json', 'Cache-Control':'no-store'}).end(state);
+      response.writeHead(200, {'Content-Type':'application/json', 'Content-Length':Buffer.byteLength(state)}).end(state);
     } catch {
       response.writeHead(503).end();
     }
