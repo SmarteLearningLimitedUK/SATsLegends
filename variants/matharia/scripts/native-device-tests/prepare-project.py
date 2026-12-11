@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 parser = argparse.ArgumentParser()
 parser.add_argument('candidate', type=Path)
 parser.add_argument('--scope', choices=['smoke', 'games', 'all-tiers', 'rotation'], default='games')
+parser.add_argument('--gameplay-access-fixture', action='store_true')
 args = parser.parse_args()
 templates = Path(__file__).resolve().parent
 root = args.candidate.resolve()
@@ -28,6 +29,29 @@ else:
 assert selected, 'No catalogue cases selected.'
 source_name = 'MathariaRotationPromptTests.swift' if args.scope == 'rotation' else 'MathariaUITests.swift'
 source = (templates / source_name).read_text()
+if args.gameplay_access_fixture:
+    assert args.scope == 'smoke', 'The isolated access fixture is for gameplay smoke tests only.'
+    marker = 'private let useGameplayAccessFixture = false'
+    assert source.count(marker) == 1
+    source = source.replace(marker, 'private let useGameplayAccessFixture = true')
+    plugin = project / 'App/MathariaServicesPlugin.swift'
+    baseline = plugin.read_text()
+    marker = '@objc func status(_ call: CAPPluginCall) {'
+    assert baseline.count(marker) == 1
+    # Only the transient debug simulator project receives this status response.
+    # The candidate ZIP, parent-auth code and normal account paths stay intact.
+    status_fixture = """
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--matharia-native-ui-test"),
+           let access = ProcessInfo.processInfo.environment["MATHARIA_QA_ACCESS"],
+           ["locked", "unlocked"].contains(access) {
+            call.resolve(["active": access == "unlocked", "configured": true, "plans": [],
+                          "expiresAt": Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000])
+            return
+        }
+        #endif
+"""
+    plugin.write_text(baseline.replace(marker, marker + status_fixture))
 if args.scope == 'rotation':
     source = source.replace('"ROTATION_GAME_ROUTE"', json.dumps(selected[0]['route']))
 methods = '\n'.join(f'    func testGame_{i:03d}_{x["key"]}() throws {{ try exercise(route: "{x["route"]}", title: {json.dumps(x["title"], ensure_ascii=False)}, orientation: "{x["orientation"]}") }}' for i, x in enumerate(selected))

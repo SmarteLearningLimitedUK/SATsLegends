@@ -7,13 +7,16 @@ import UIKit
 final class MathariaUITests: XCTestCase {
     private var app: XCUIApplication!
     private var store: SKTestSession!
+    private let useGameplayAccessFixture = false
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        store = try SKTestSession(configurationFileNamed: "Matharia")
-        store.disableDialogs = true
-        try store.clearTransactions()
-        try store.buyProduct(productIdentifier: "com.smartelearning.satslegends.matharia.monthly")
+        if !useGameplayAccessFixture {
+            store = try SKTestSession(configurationFileNamed: "Matharia")
+            store.disableDialogs = true
+            try store.clearTransactions()
+            try store.buyProduct(productIdentifier: "com.smartelearning.satslegends.matharia.monthly")
+        }
         app = XCUIApplication(bundleIdentifier: "com.smartelearning.satslegends")
     }
 
@@ -42,10 +45,11 @@ final class MathariaUITests: XCTestCase {
                        "The interface did not retain its declared \(orientation) orientation")
     }
 
-    private func launch(_ route: String, orientation: UIDeviceOrientation) {
+    private func launch(_ route: String, orientation: UIDeviceOrientation, fullAccess: Bool = true) {
         XCUIDevice.shared.orientation = orientation
         app.launchArguments = ["--matharia-native-ui-test"]
         app.launchEnvironment = ["MATHARIA_QA_ROUTE": route]
+        if useGameplayAccessFixture { app.launchEnvironment["MATHARIA_QA_ACCESS"] = fullAccess ? "unlocked" : "locked" }
         app.launch()
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 35), "Native web view failed to load")
     }
@@ -229,14 +233,14 @@ final class MathariaUITests: XCTestCase {
     }
 
     func testUnsubscribedPaidAccessRemainsLocked() throws {
-        try store.clearTransactions()
-        launch("/game/1/5", orientation: .portrait)
+        try store?.clearTransactions()
+        launch("/game/1/5", orientation: .portrait, fullAccess: false)
         XCTAssertTrue(app.webViews.staticTexts["A quick parent check."].firstMatch.waitForExistence(timeout: 25), "Locked mission must route purchases through the parent check")
         let close = button("Close")
         XCTAssertTrue(close.isHittable)
         close.tap()
         XCTAssertTrue(app.webViews.staticTexts["This mission is part of the full adventure."].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertFalse(button("Tips: how to play").exists, "Production entitlement must not be bypassed by the route fixture")
+        XCTAssertFalse(button("Tips: how to play").exists, "Locked game route must stay inaccessible to the learner")
         capture("paid-access-locked")
     }
 

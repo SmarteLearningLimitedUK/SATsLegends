@@ -55,6 +55,7 @@ async function main() {
   const candidateRoot = join(work, 'candidate');
   mkdirSync(candidateRoot);
   const result = {profile, requestedDeviceType: deviceTypes[profile], requestedRuntime: process.env.QA_IOS || 'latest',
+    gameplayAccessFixture: process.env.QA_GAMEPLAY_ACCESS_FIXTURE === '1',
     scope, candidateSha256: manifest.sha256, ciCommit: process.env.GITHUB_SHA, ciRun: process.env.GITHUB_RUN_ID,
     startedAt: new Date().toISOString(), status: 'running', phase: 'candidate-verification', physicalDeviceVerified: false,
     limitations: ['Simulator does not establish hardware performance, haptics, real payment or Apple sign-in correctness.',
@@ -120,7 +121,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     result.device = type;
     result.phase = 'test-project-preparation';
     const prepare = fileURLToPath(new URL('./native-device-tests/prepare-project.py', import.meta.url));
-    run('python3', [prepare, candidateRoot, '--scope', scope]);
+    const fixtureArgs = result.gameplayAccessFixture ? ['--gameplay-access-fixture'] : [];
+    run('python3', [prepare, candidateRoot, '--scope', scope, ...fixtureArgs]);
     const cases = JSON.parse(readFileSync(join(candidateRoot, 'selected-native-cases.json'), 'utf8'));
     writeFileSync(join(out, 'selected-cases.json'), JSON.stringify(cases, null, 2));
     result.plannedGameCases = cases.length;
