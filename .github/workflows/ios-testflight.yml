@@ -136,6 +136,7 @@ jobs:
             ${{ runner.temp }}/lexcoria-simulator/test-summary*.json
             ${{ runner.temp }}/lexcoria-simulator/test-attachments-*/*.png
             ${{ runner.temp }}/lexcoria-simulator/test-attachments-*/*.ips
+            ${{ runner.temp }}/lexcoria-simulator/test-attachments-*/*.txt
             ${{ runner.temp }}/lexcoria-simulator/test-attachments-*/manifest.json
   testflight:
     needs: native-tests

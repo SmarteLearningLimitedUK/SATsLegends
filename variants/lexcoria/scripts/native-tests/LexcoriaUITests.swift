@@ -20,6 +20,15 @@ final class LexcoriaUITests: XCTestCase {
         app.webViews.buttons[label].firstMatch
     }
 
+    private func heroConfirmation() -> XCUIElement {
+        // The gold CTA's lettering is uppercased by the UI. iOS may expose
+        // the rendered label on the button or on its nested text element.
+        let title = NSPredicate(format: "label CONTAINS[c] %@ OR identifier ==[c] %@", "begin adventure", "begin adventure")
+        let control = app.buttons.matching(title).firstMatch
+        if control.exists { return control }
+        return app.descendants(matching: .any).matching(title).firstMatch
+    }
+
     private func captureFailure(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
@@ -53,7 +62,7 @@ final class LexcoriaUITests: XCTestCase {
     }
 
     private func textContaining(_ label: String) -> XCUIElement {
-        app.webViews.descendants(matching: .any)
+        app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS[c] %@", label)).firstMatch
     }
 
@@ -98,8 +107,11 @@ final class LexcoriaUITests: XCTestCase {
         require(next, hittable: true)
         next.tap()
         require(textContaining("Bran"))
-        button("Begin adventure").tap()
-        require(button("Select GPS Grounds"))
+        let confirm = heroConfirmation()
+        require(confirm, hittable: true)
+        confirm.tap()
+        let grounds = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Select GPS Grounds")).firstMatch
+        require(grounds)
         app.terminate()
 
         launch("restore-save")
