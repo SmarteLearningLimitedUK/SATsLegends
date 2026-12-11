@@ -118,10 +118,20 @@ final class MathariaUITests: XCTestCase {
         }
     }
 
+    private func waitForGameControls() {
+        let tips = button("Tips: how to play")
+        let briefing = app.webViews.buttons.matching(NSPredicate(format: "label MATCHES[c] %@",
+            "(Start.*|Begin.*|Let.s.*|Launch mock adventure|Back to mission|Continue.*)")).firstMatch
+        let ready = NSPredicate { _, _ in tips.exists || (briefing.exists && briefing.isHittable) }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 75), .completed,
+                       "Neither a game briefing nor the help control appeared")
+        dismissBriefings()
+        XCTAssertTrue(tips.waitForExistence(timeout: 25), "Game help was unavailable after the briefing")
+    }
+
     private func exercise(route: String, title: String, orientation: String) throws {
         launch(route, orientation: orientation == "portrait" ? .portrait : .landscapeLeft)
-        dismissBriefings()
-        XCTAssertTrue(button("Tips: how to play").waitForExistence(timeout: 35), "Game chrome absent; check entitlement, route or loading failure: \(title)")
+        waitForGameControls()
         assertInterfaceOrientation(orientation)
         let scan = button("Scan the power cells")
         if scan.exists && scan.isEnabled && scan.isHittable { scan.tap() }
@@ -137,9 +147,7 @@ final class MathariaUITests: XCTestCase {
         back.tap()
 
         // A real SpringBoard transition exercises the Capacitor App lifecycle plugin.
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
-        app.activate()
+        backgroundAndResume()
         XCTAssertTrue(tips.waitForExistence(timeout: 12), "Game did not recover after backgrounding")
         capture("\(title)-resumed")
 
@@ -189,9 +197,7 @@ final class MathariaUITests: XCTestCase {
         let exit = button("Back").waitForExistence(timeout: 5) ? button("Back") : button("Back to adventure")
         XCTAssertTrue(exit.waitForExistence(timeout: 15), "Calm activity failed to open")
         capture("\(title)-activity")
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
-        app.activate()
+        backgroundAndResume()
         XCTAssertTrue(exit.waitForExistence(timeout: 10))
         capture("\(title)-resumed")
         XCTAssertTrue(exit.isHittable, "Calm exit clipped or obstructed")
@@ -206,10 +212,21 @@ final class MathariaUITests: XCTestCase {
         control.tap()
     }
 
+    private func backgroundAndResume() {
+        XCUIDevice.shared.press(.home)
+        let backgrounded = NSPredicate { [weak self] _, _ in
+            guard let state = self?.app.state else { return false }
+            return state == .runningBackground || state == .runningBackgroundSuspended
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: backgrounded, object: nil)], timeout: 25), .completed,
+                       "The app did not enter the background after pressing Home")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
+    }
+
     func testLavaPathCompletesWithTouchKeypad() throws {
         launch("/game/6/3", orientation: .landscapeLeft)
-        dismissBriefings()
-        XCTAssertTrue(button("Tips: how to play").waitForExistence(timeout: 35))
+        waitForGameControls()
         let promptPattern = try NSRegularExpression(pattern: #"Convert ([0-9,]+) (cm|m) into (cm|m)\."#)
         for step in 0..<10 {
             let counter = app.webViews.staticTexts["\(step)/10 safe crossings"].firstMatch

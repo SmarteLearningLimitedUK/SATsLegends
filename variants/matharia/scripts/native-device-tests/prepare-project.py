@@ -114,6 +114,12 @@ if args.scope == 'rotation' or args.gameplay_access_fixture:
               for(const type of ['pointerdown','pointerup','pointercancel','click'])document.addEventListener(type,event=>{const node=event.target instanceof Element?event.target:null;const target=(node?.closest('button')?.textContent||node?.tagName||'unknown').slice(0,80);trace(type,target);if(type==='click')setTimeout(()=>trace('after click',target),300);},true);
     """
     if args.gameplay_access_fixture:
+        # Real supported-practice settings on the synthetic, local learner.
+        # Slow accessibility snapshots must not consume the learner's lives or time.
+        fixture = fixture.replace("localStorage.setItem('sats_mastery_muted','true');", """
+              localStorage.setItem('matharia-ios-learning-support-v1',JSON.stringify({version:1,enabled:true,
+                selected:{noTimeLimit:true,relaxedPractice:true}}));
+              localStorage.setItem('sats_mastery_muted','true');""")
         anchor_route = "history.replaceState(null,'',\\(routeJSON)[0]);"
         assert fixture.count(anchor_route) == 1
         fixture = fixture.replace(anchor_route, """
@@ -131,7 +137,7 @@ if args.scope == 'rotation' or args.gameplay_access_fixture:
                 const observer=new MutationObserver(navigate);
                 observer.observe(document,{childList:true,subtree:true});navigate();
               }
-        """)
+        """.rstrip())
         fixture = fixture.replace('let script = """', 'MathariaQATrace.record("native launch " + route)\n            let script = """')
         trace_js = """
               const readScreen=(event,detail='')=>window.webkit.messageHandlers.mathariaQaTrace.postMessage(JSON.stringify({event,path:location.pathname,detail,protocol:location.protocol,width:innerWidth,height:innerHeight,bodyClass:document.body?.className,inert:document.querySelector('[inert]')?.className,ready:document.readyState,rootChildren:document.getElementById('root')?.childElementCount,stage:document.querySelector('.app-viewport')?.className,text:document.body?.innerText.slice(0,380),buttons:[...document.querySelectorAll('button')].slice(0,12).map(x=>x.getAttribute('aria-label')||x.textContent?.slice(0,40))}));
