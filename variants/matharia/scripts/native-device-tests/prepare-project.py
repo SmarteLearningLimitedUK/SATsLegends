@@ -9,6 +9,7 @@ parser.add_argument('candidate', type=Path)
 parser.add_argument('--scope', choices=['smoke', 'games', 'all-tiers', 'rotation'], default='games')
 parser.add_argument('--gameplay-access-fixture', action='store_true')
 parser.add_argument('--canary', action='store_true')
+parser.add_argument('--coordinate-journey', action='store_true')
 args = parser.parse_args()
 templates = Path(__file__).resolve().parent
 root = args.candidate.resolve()
@@ -33,6 +34,10 @@ source = (templates / source_name).read_text()
 if args.canary:
     assert args.gameplay_access_fixture
     source = source.replace('func inspectReadinessScreens()', 'func testReadinessScreens()')
+if args.coordinate_journey:
+    assert args.gameplay_access_fixture and not args.canary
+    assert 'func inspectCoordinateJourney()' in source
+    source = source.replace('func inspectCoordinateJourney()', 'func testCoordinateJourney()')
 if args.gameplay_access_fixture:
     assert args.scope == 'smoke', 'The isolated access fixture is for gameplay smoke tests only.'
     marker = 'private let useGameplayAccessFixture = false'
@@ -178,6 +183,32 @@ if args.scope == 'rotation' or args.gameplay_access_fixture:
               },true);
               for(const milliseconds of [1200,5500,12000,30000,60000])setTimeout(()=>readScreen('screen'),milliseconds);
         """
+        if args.coordinate_journey:
+            trace_js = trace_js.rstrip() + """
+              let previousState='';
+              const sampleControls=()=>{
+                if(!document.body)return;
+                const controls=Array.from(document.querySelectorAll('button,summary')).map(el=>{
+                  const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+                  if(r.width<=0||r.height<=0||x<0||y<0||x>=innerWidth||y>=innerHeight)return null;
+                  const hit=document.elementFromPoint(x,y);
+                  return {label:(el.getAttribute('aria-label')||el.innerText||'').trim(),x:x/innerWidth,y:y/innerHeight,
+                    enabled:!el.disabled&&!el.closest('[inert]'),hit:el.contains(hit)&&getComputedStyle(el).visibility==='visible'};
+                }).filter(Boolean);
+                const el=document.querySelector('[role=dialog] input[readonly],input[readonly]');
+                const snapshot={route:location.pathname,width:innerWidth,height:innerHeight,
+                  prompt:document.querySelector('[data-game-question]')?.innerText||'',
+                  counter:document.querySelector('.lava-safe-counter')?.innerText?.trim()||'',
+                  body:document.body.innerText.trim().slice(0,1200),fieldValue:el?.value??'',
+                  level1Label:document.querySelector('[data-level-difficulty="1"]')?.getAttribute('aria-label')||'',
+                  gameKey:document.querySelector('[data-game-key]')?.getAttribute('data-game-key')||'',controls};
+                const serialized=JSON.stringify(snapshot);
+                if(serialized===previousState)return;
+                previousState=serialized;
+                window.webkit.messageHandlers.mathariaQaTrace.postMessage('coordinate-state:'+JSON.stringify({...snapshot,uptimeMs:Math.round(performance.now())}));
+              };
+              setInterval(sampleControls,150);
+            """
     first_mark = "window.webkit.messageHandlers.mathariaQaTrace.postMessage('web document '+location.protocol+location.pathname);" if args.gameplay_access_fixture else ""
     fixture = fixture.replace("if(location.protocol==='capacitor:'){", first_mark + "\n            if(location.protocol==='capacitor:'){" + trace_js.rstrip() + "\n")
     swift += """
@@ -203,6 +234,18 @@ closing_indent = embedded.pop()
 assert closing_indent and not closing_indent.strip()
 assert all(not line or line.startswith(closing_indent) for line in embedded), 'Invalid indentation in Swift fixture string.'
 scene.write_text(swift.replace(anchor, anchor + fixture))
+if args.coordinate_journey:
+    monitored = scene.read_text()
+    marker = 'Self.record(String(describing: message.body))'
+    coordinate_store = '''
+        if let text = message.body as? String, text.hasPrefix("coordinate-state:") {
+            let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("matharia-coordinate-state.json")
+            try? Data(text.dropFirst("coordinate-state:".count).utf8).write(to: file, options: .atomic)
+            return
+        }
+        '''
+    assert monitored.count(marker) == 1
+    scene.write_text(monitored.replace(marker, coordinate_store + marker))
 
 def uid(n):
     return f'B46A1105{n:016X}'

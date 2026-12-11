@@ -45,13 +45,15 @@ final class MathariaUITests: XCTestCase {
                        "The interface did not retain its declared \(orientation) orientation")
     }
 
-    private func launch(_ route: String, orientation: UIDeviceOrientation, fullAccess: Bool = true) {
+    private func launch(_ route: String, orientation: UIDeviceOrientation, fullAccess: Bool = true, waitForWebView: Bool = true) {
         XCUIDevice.shared.orientation = orientation
         app.launchArguments = ["--matharia-native-ui-test"]
         app.launchEnvironment = ["MATHARIA_QA_ROUTE": route]
         if useGameplayAccessFixture { app.launchEnvironment["MATHARIA_QA_ACCESS"] = fullAccess ? "unlocked" : "locked" }
         app.launch()
-        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 35), "Native web view failed to load")
+        if waitForWebView {
+            XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 35), "Native web view failed to load")
+        }
     }
 
     private func skipOpening() {
@@ -278,6 +280,140 @@ final class MathariaUITests: XCTestCase {
         let saved = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Level 1, 3 of 3 brainpower'")).firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 8), "The three earned gems were missing after relaunch")
         capture("lava-saved-rewards")
+    }
+
+    // The simulator publishes only the current visible UI. Every interaction is a UIKit touch.
+    private struct CoordinateControl: Decodable {
+        let label: String
+        let x: CGFloat
+        let y: CGFloat
+        let enabled: Bool
+        let hit: Bool
+    }
+
+    private struct CoordinateState: Decodable {
+        let route: String
+        let width: Double
+        let height: Double
+        let prompt: String?
+        let counter: String?
+        let body: String?
+        let fieldValue: String?
+        let level1Label: String?
+        let gameKey: String?
+        let controls: [CoordinateControl]
+
+        func target(_ label: String) -> CoordinateControl? {
+            controls.first {
+                $0.label == label && $0.enabled && $0.hit && (0...1).contains($0.x) && (0...1).contains($0.y)
+            }
+        }
+
+        var description: String {
+            "\(route) \(width)x\(height) · \(counter ?? "") · \(prompt ?? "") · field=\(fieldValue ?? "nil") · \(level1Label ?? "") · " +
+                controls.filter { $0.hit }.map(\.label).joined(separator: ", ") + " · " + String((body ?? "").prefix(160))
+        }
+    }
+
+    private func coordinateState(_ expectation: String, timeout: TimeInterval = 15,
+                                 until matches: (CoordinateState) -> Bool) throws -> CoordinateState {
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:17641/state"))
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        var lastObservation = "no simulator observation"
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            var data: Data?
+            let read = DispatchWorkItem { data = try? Data(contentsOf: url, options: .uncached) }
+            DispatchQueue.global(qos: .userInitiated).async(execute: read)
+            // A wedged local HTTP server must not block the native test indefinitely.
+            guard read.wait(timeout: .now() + min(3, max(0, deadline - ProcessInfo.processInfo.systemUptime))) == .success else {
+                throw NSError(domain: "MathariaCoordinateQA", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "Simulator state endpoint stopped responding while waiting for \(expectation). Last: \(lastObservation)"])
+            }
+            if let data, let state = try? JSONDecoder().decode(CoordinateState.self, from: data) {
+                if matches(state) { return state }
+                lastObservation = state.description
+            } else if let data {
+                lastObservation = String(decoding: data.prefix(240), as: UTF8.self)
+            }
+            Thread.sleep(forTimeInterval: 0.15)
+        }
+        throw NSError(domain: "MathariaCoordinateQA", code: 2,
+                      userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for \(expectation). Last: \(lastObservation)"])
+    }
+
+    private func coordinateTap(_ label: String, in state: CoordinateState) throws {
+        let control = try XCTUnwrap(state.target(label), "No visible enabled touch target for \(label). \(state.description)")
+        app.coordinate(withNormalizedOffset: CGVector(dx: control.x, dy: control.y)).tap()
+    }
+
+    func inspectCoordinateJourney() throws {
+        let lava = "/game/6/3"
+        if app.state == .runningForeground || app.state == .runningBackground || app.state == .runningBackgroundSuspended {
+            app.activate()
+            XCUIDevice.shared.orientation = .landscapeLeft
+        } else {
+            launch(lava, orientation: .landscapeLeft, waitForWebView: false)
+        }
+        let pattern = try NSRegularExpression(pattern: #"Convert ([0-9,]+) (cm|m) into (cm|m)\."#)
+        for step in 0..<10 {
+            let ready = try coordinateState("crossing \(step) and its answer control", timeout: step == 0 ? 120 : 25) {
+                $0.route == lava && $0.width > $0.height && $0.counter == "\(step)/10 safe crossings" &&
+                    $0.target("Enter answer") != nil && $0.prompt != nil
+            }
+            let question = try XCTUnwrap(ready.prompt) as NSString
+            let match = try XCTUnwrap(pattern.firstMatch(in: question as String, range: NSRange(location: 0, length: question.length)),
+                                      "Unrecognised Level 1 conversion: \(question)")
+            let value = try XCTUnwrap(Int(question.substring(with: match.range(at: 1)).replacingOccurrences(of: ",", with: "")))
+            let from = question.substring(with: match.range(at: 2))
+            let to = question.substring(with: match.range(at: 3))
+            XCTAssertNotEqual(from, to)
+            if from == "cm" { XCTAssertEqual(value % 100, 0, "Level 1 returned a non-whole-metre conversion") }
+            let answer = String(from == "m" ? value * 100 : value / 100)
+            try coordinateTap("Enter answer", in: ready)
+            var field = try coordinateState("empty custom keypad at crossing \(step)") {
+                $0.route == lava && $0.target("0") != nil && $0.fieldValue == ""
+            }
+            if step == 0 {
+                XCTAssertFalse(app.keyboards.firstMatch.exists, "The iOS keyboard covers the custom keypad")
+                capture("lava-coordinate-keypad")
+            }
+            var entered = ""
+            for digit in answer {
+                try coordinateTap(String(digit), in: field)
+                entered.append(digit)
+                field = try coordinateState("keypad entry \(entered) at crossing \(step)") {
+                    $0.route == lava && $0.fieldValue == entered
+                }
+            }
+            try coordinateTap("Submit answer", in: field)
+            print("QA_LAVA_TOUCH submitted crossing \(step + 1): \(question) = \(answer)")
+        }
+        _ = try coordinateState("Lava Path victory after ten submissions", timeout: 35) {
+            $0.route == lava && ($0.body ?? "").localizedCaseInsensitiveContains("Level complete")
+        }
+        capture("lava-coordinate-victory")
+
+        app.terminate()
+        let island = "/island/6"
+        launch(island, orientation: .portrait, waitForWebView: false)
+        var selection = try coordinateState("Measurement Mountain after relaunch", timeout: 120) {
+            $0.route == island && $0.height > $0.width && $0.gameKey != nil && $0.target("Next game") != nil
+        }
+        for _ in 0..<8 {
+            if selection.gameKey == "unit_mixer" { break }
+            let previousKey = selection.gameKey
+            let target = selection.target("Lava Path") != nil ? "Lava Path" : "Next game"
+            try coordinateTap(target, in: selection)
+            selection = try coordinateState("carousel moved from \(previousKey ?? "")") {
+                $0.route == island && $0.gameKey != nil && $0.gameKey != previousKey
+            }
+        }
+        XCTAssertEqual(selection.gameKey, "unit_mixer", "The carousel did not reach Lava Path")
+        let saved = try coordinateState("three saved gems for Lava Path level 1") {
+            $0.route == island && $0.gameKey == "unit_mixer" && $0.level1Label == "Complete Level 1, 3 of 3 brainpower"
+        }
+        print("QA_LAVA_TOUCH after relaunch: \(saved.level1Label ?? "")")
+        capture("lava-coordinate-saved-gems")
     }
 
     func testIslandGameCarousel() {

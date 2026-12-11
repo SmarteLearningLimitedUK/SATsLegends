@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, openSync, closeSync, rmSync} from 'node:fs';
 import {spawnSync, spawn} from 'node:child_process';
 import {tmpdir} from 'node:os';
+import {createServer} from 'node:http';
 import {resolve, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -26,6 +27,26 @@ export function selectRuntime(runtimes, requested = 'latest', deviceType) {
 
 function expectedTestCount(gameCases, scope) {
   return scope === 'rotation' ? 3 : gameCases + 5 + (scope === 'smoke' ? 0 : 6);
+}
+
+// The simulator XCTest can read the current rendered state across its sandbox
+// without enumerating the entire WK accessibility tree. Only the hosted Mac's
+// loopback interface is bound, and the endpoint admits no writes or file paths.
+function serveCoordinateState(stateFile, readyFile) {
+  const server = createServer((request, response) => {
+    if (request.method !== 'GET' || request.url !== '/state') {
+      response.writeHead(404).end();
+      return;
+    }
+    try {
+      const state = readFileSync(stateFile, 'utf8');
+      JSON.parse(state);
+      response.writeHead(200, {'Content-Type':'application/json', 'Cache-Control':'no-store'}).end(state);
+    } catch {
+      response.writeHead(503).end();
+    }
+  });
+  server.listen(17641, '127.0.0.1', () => writeFileSync(readyFile, 'ready'));
 }
 
 export function smokeShardCases(shard, cases) {
@@ -68,6 +89,7 @@ async function main() {
   mkdirSync(candidateRoot);
   const result = {profile, requestedDeviceType: deviceTypes[profile], requestedRuntime: process.env.QA_IOS || 'latest',
     shard: process.env.QA_SMOKE_SHARD || null,
+    coordinateJourney: process.env.QA_COORDINATE_JOURNEY === '1',
     diagnosticOnly: process.env.QA_CANARY_ONLY === '1',
     gameplayAccessFixture: process.env.QA_GAMEPLAY_ACCESS_FIXTURE === '1',
     supportCondition: process.env.QA_GAMEPLAY_ACCESS_FIXTURE === '1'
@@ -97,6 +119,7 @@ async function main() {
   };
   let device;
   let video;
+  let coordinateServer;
   save();
   try {
     if (!/^[a-f0-9]{64}$/.test(manifest.sha256) || manifest.bundleId !== 'com.smartelearning.satslegends' || await hash(zip) !== manifest.sha256) throw Error('Candidate identity/checksum mismatch.');
@@ -143,6 +166,10 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     const prepare = fileURLToPath(new URL('./native-device-tests/prepare-project.py', import.meta.url));
     const fixtureArgs = result.gameplayAccessFixture ? ['--gameplay-access-fixture'] : [];
     if (result.diagnosticOnly) fixtureArgs.push('--canary');
+    if (result.coordinateJourney) {
+      if (result.shard || result.diagnosticOnly || !result.gameplayAccessFixture || scope !== 'smoke') throw Error('Coordinate mode requires an isolated smoke run.');
+      fixtureArgs.push('--coordinate-journey');
+    }
     run('python3', [prepare, candidateRoot, '--scope', scope, ...fixtureArgs]);
     const cases = JSON.parse(readFileSync(join(candidateRoot, 'selected-native-cases.json'), 'utf8'));
     if (result.shard && (scope !== 'smoke' || result.diagnosticOnly)) throw Error('Shards apply only to a full native smoke run.');
@@ -171,26 +198,37 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     save();
     run('xcrun', ['simctl', 'boot', device]);
     run('xcrun', ['simctl', 'bootstatus', device, '-b'], {timeout: 300000});
-    if (result.gameplayAccessFixture && process.env.QA_WARM_WEBKIT === '1') {
+    if (result.gameplayAccessFixture && (result.coordinateJourney || process.env.QA_WARM_WEBKIT === '1')) {
       result.phase = 'cold-native-webview';
       save();
       run('xcrun', ['simctl', 'install', device, app], {timeout:120000});
       const started = Date.now();
-      run('env', ['SIMCTL_CHILD_MATHARIA_QA_ROUTE=/play', 'SIMCTL_CHILD_MATHARIA_QA_ACCESS=unlocked', 'xcrun', 'simctl', 'launch',
+      const bootstrapRoute = result.coordinateJourney ? '/game/6/3' : '/play';
+      run('env', ['SIMCTL_CHILD_MATHARIA_QA_ROUTE=' + bootstrapRoute, 'SIMCTL_CHILD_MATHARIA_QA_ACCESS=unlocked', 'xcrun', 'simctl', 'launch',
         device, manifest.bundleId, '--matharia-native-ui-test'], {timeout:120000});
       const container = run('xcrun', ['simctl','get_app_container',device,manifest.bundleId,'data']);
       const trace = join(container.stdout, 'Documents', 'matharia-simulator-trace.log');
-      let welcomeReady = false;
-      while (Date.now() - started < 90000) {
-        if (existsSync(trace) && /"buttons":\[[^\]]*"(Skip intro|Start adventure)"/.test(readFileSync(trace, 'utf8'))) {
-          welcomeReady = true;
+      const readyPattern = result.coordinateJourney ? /"stage":"[^"]*game-type-unit-mixer/ : /"buttons":\[[^\]]*"(Skip intro|Start adventure)"/;
+      let surfaceReady = false;
+      const deadline = Date.now() + 90000;
+      do {
+        if (existsSync(trace) && readyPattern.test(readFileSync(trace, 'utf8'))) {
+          surfaceReady = true;
           break;
         }
         await new Promise(resolve => setTimeout(resolve, 1000));
-      }
-      result.coldWelcome = {ready: welcomeReady, elapsedMs: Date.now()-started, launch: 'simctl without XCTest'};
+      } while (Date.now() < deadline);
+      result[result.coordinateJourney ? 'coordinateBootstrap' : 'coldWelcome'] = {route: bootstrapRoute, ready: surfaceReady, elapsedMs: Date.now()-started, launch: 'simctl without XCTest'};
       save();
-      run('xcrun', ['simctl','terminate',device,manifest.bundleId], {allowed:true,timeout:30000});
+      if (!result.coordinateJourney) run('xcrun', ['simctl','terminate',device,manifest.bundleId], {allowed:true,timeout:30000});
+      if (result.coordinateJourney) {
+        const ready = join(work, 'coordinate-server.ready');
+        const stateFile = join(container.stdout,'Documents','matharia-coordinate-state.json');
+        coordinateServer = spawn(process.execPath, [fileURLToPath(import.meta.url), '--serve-coordinate-state', stateFile, ready], {stdio:'inherit'});
+        const deadline = Date.now() + 12000;
+        while (!existsSync(ready) && coordinateServer.exitCode === null && Date.now() < deadline) await new Promise(r => setTimeout(r, 100));
+        if (!existsSync(ready)) throw Error('Local simulator state readout did not start.');
+      }
     }
     const xcresult = join(out, 'DeviceTests.xcresult');
     result.phase = 'native-ui-tests';
@@ -199,7 +237,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       video = spawn('xcrun', ['simctl', 'io', device, 'recordVideo', '--codec=h264', join(out, 'native-smoke.mp4')], {stdio: 'ignore'});
       video.on('error', error => {result.videoError = error.message;});
     }
-    const methods = result.diagnosticOnly ? ['testReadinessScreens'] : selectedMethods || [];
+    const methods = result.coordinateJourney ? ['testCoordinateJourney'] : result.diagnosticOnly ? ['testReadinessScreens'] : selectedMethods || [];
     const filter = methods.map(name => `-only-testing:MathariaUITests/MathariaUITests/${name}`);
     // Reserve time for result/trace export and cleanup before the CI job ends.
     const testTimeout = scope === 'smoke' ? 1500000 : scope === 'rotation' ? 900000 : 6300000;
@@ -227,13 +265,15 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       : completeTestEvidence(result.tests, cases.length, scope);
     result.status = execution.status === 0 && complete ? 'passed' : 'failed';
     result.nativeShardChecksPassed = Boolean(result.shard) && result.status === 'passed';
-    result.nativeUIFlowChecksPassed = !result.shard && !result.diagnosticOnly && result.status === 'passed';
+    result.nativeCoordinateJourneyPassed = result.coordinateJourney && result.status === 'passed';
+    result.nativeUIFlowChecksPassed = !result.shard && !result.coordinateJourney && !result.diagnosticOnly && result.status === 'passed';
     if (result.status !== 'passed') throw Error('Native XCTest checks failed or required test evidence is incomplete; inspect xcresult and screenshots.');
   } catch (error) {
     if (result.status !== 'unavailable') result.status = 'failed';
     result.error = error.message;
     process.exitCode = 1;
   } finally {
+    if (coordinateServer) coordinateServer.kill();
     if (video && video.exitCode === null) {
       const closed = new Promise(resolve => video.once('close', resolve));
       video.kill('SIGINT');
@@ -252,4 +292,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv[2] === '--serve-coordinate-state') serveCoordinateState(process.argv[3], process.argv[4]);
+  else await main();
+}
