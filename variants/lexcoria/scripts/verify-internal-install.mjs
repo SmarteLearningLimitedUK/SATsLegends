@@ -43,7 +43,7 @@ async function list(signing, path) {
   return records;
 }
 
-async function eligibleGroups(signing, buildId, submitted) {
+async function eligibleGroups(signing, buildId, submitted, requirePersonalGroup) {
   const query = new URLSearchParams({
     'filter[app]': appId,
     'fields[betaGroups]': 'name,isInternalGroup,hasAccessToAllBuilds,publicLinkEnabled',
@@ -53,20 +53,27 @@ async function eligibleGroups(signing, buildId, submitted) {
     .filter(({ attributes }) => attributes.isInternalGroup === true);
   const preferred = groups.filter(({ attributes }) => attributes.name === personalGroup);
   if (preferred.length > 1) throw Error('Multiple internal groups have the personal testing group name.');
-  const candidates = [...preferred, ...groups.filter(group =>
+  if (requirePersonalGroup && !preferred.length) {
+    const available = groups.map(group => group.attributes.name).join(', ') || 'none';
+    throw Error('Lexcoria Personal Testing was not listed as an internal group. Internal groups reported by Apple: ' + available);
+  }
+  const candidates = requirePersonalGroup ? preferred : [...preferred, ...groups.filter(group =>
     group.attributes.name !== personalGroup && group.attributes.hasAccessToAllBuilds === true)];
   const verified = [];
   for (const { id, attributes } of candidates) {
     if (attributes.publicLinkEnabled === true) throw Error('Apple reports a public link on an internal group.');
     const path = '/v1/betaGroups/' + id;
     const testers = await list(signing, path + '/betaTesters?fields[betaTesters]=state&limit=200');
-    if (!testers.length) continue;
+    if (!testers.length) {
+      if (requirePersonalGroup) throw Error(personalGroup + ' has no testers in App Store Connect.');
+      continue;
+    }
     const testerStates = {};
     for (const tester of testers) {
       const state = tester.attributes?.state ?? 'UNREPORTED';
       testerStates[state] = (testerStates[state] ?? 0) + 1;
     }
-    const hasAccess = attributes.hasAccessToAllBuilds === true ||
+    const hasAccess = (!requirePersonalGroup && attributes.hasAccessToAllBuilds === true) ||
       (await list(signing, path + '/relationships/builds?limit=200')).some(build => build.id === buildId);
     if (!hasAccess) {
       if (attributes.name === personalGroup && !submitted.has(id)) {
@@ -87,13 +94,16 @@ async function eligibleGroups(signing, buildId, submitted) {
       if (attributes.name === personalGroup) return [];
       continue;
     }
-    if (testers.every(({ attributes: tester }) => ['NOT_INVITED', 'REVOKED'].includes(tester?.state))) continue;
+    if (testers.every(({ attributes: tester }) => ['NOT_INVITED', 'REVOKED'].includes(tester?.state))) {
+      if (requirePersonalGroup) throw Error(personalGroup + ' has no testers with an active invitation.');
+      continue;
+    }
     verified.push({ name: attributes.name, testers: testers.length, testerStates, publicLinkEnabled: false });
   }
   return verified;
 }
 
-export async function verifyInternalInstall(build, { resolveCompliance = false } = {}) {
+export async function verifyInternalInstall(build, { resolveCompliance = false, requirePersonalGroup = false } = {}) {
   if (!/^\d+(?:\.\d+){0,2}$/.test(build)) throw Error('A concrete build number is required.');
   if (resolveCompliance && build !== reviewedComplianceBuild) throw Error('Encryption review applies only to build ' + reviewedComplianceBuild);
   const signing = signingConfiguration(process.env);
@@ -143,7 +153,7 @@ export async function verifyInternalInstall(build, { resolveCompliance = false }
             throw Error('Apple reports ' + internalState + ' for build ' + build);
           }
           if (['READY_FOR_BETA_TESTING', 'IN_BETA_TESTING'].includes(internalState)) {
-            const groups = await eligibleGroups(signing, id, submitted);
+            const groups = await eligibleGroups(signing, id, submitted, requirePersonalGroup);
             if (internalState === 'IN_BETA_TESTING' && groups.length) {
               const result = { build, buildId: id, processingState, buildAudienceType, internalState,
                 minOsVersion, expirationDate, groups };

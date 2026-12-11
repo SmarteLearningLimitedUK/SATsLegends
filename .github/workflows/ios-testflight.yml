@@ -185,4 +185,4 @@ jobs:
           LEXCORIA_BUILD: ${{ inputs.verify_build }}
           LEXCORIA_RESOLVE_COMPLIANCE: ${{ inputs.resolve_compliance }}
         run: |
-          node --input-type=module -e "import {verifyInternalInstall} from './variants/lexcoria/scripts/verify-internal-install.mjs'; await verifyInternalInstall(process.env.LEXCORIA_BUILD, {resolveCompliance: process.env.LEXCORIA_RESOLVE_COMPLIANCE === 'true'})"
+          node --input-type=module -e "import {verifyInternalInstall} from './variants/lexcoria/scripts/verify-internal-install.mjs'; await verifyInternalInstall(process.env.LEXCORIA_BUILD, {resolveCompliance: process.env.LEXCORIA_RESOLVE_COMPLIANCE === 'true', requirePersonalGroup: true})"
