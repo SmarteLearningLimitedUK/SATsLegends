@@ -3,14 +3,15 @@ import { connectToken, signingConfiguration } from '../../matharia/scripts/ios-t
 
 const origin = 'https://api.appstoreconnect.apple.com';
 const appId = '6835860442';
+const reviewedComplianceBuild = '101.50.2';
 const personalGroup = 'Lexcoria Personal Testing';
 
-async function request(signing, path, { data, allowMissing = false } = {}) {
+async function request(signing, path, { data, method = data ? 'POST' : 'GET', allowMissing = false } = {}) {
   const url = new URL(path, origin);
   if (url.origin !== origin) throw Error('Unexpected App Store Connect API origin.');
   const response = await fetch(url, {
     redirect: 'error',
-    method: data ? 'POST' : 'GET',
+    method,
     headers: {
       Authorization: 'Bearer ' + connectToken(signing),
       ...(data && { 'Content-Type': 'application/json' }),
@@ -92,16 +93,18 @@ async function eligibleGroups(signing, buildId, submitted) {
   return verified;
 }
 
-export async function verifyInternalInstall(build) {
+export async function verifyInternalInstall(build, { resolveCompliance = false } = {}) {
   if (!/^\d+(?:\.\d+){0,2}$/.test(build)) throw Error('A concrete build number is required.');
+  if (resolveCompliance && build !== reviewedComplianceBuild) throw Error('Encryption review applies only to build ' + reviewedComplianceBuild);
   const signing = signingConfiguration(process.env);
   const filters = new URLSearchParams({
     'filter[app]': appId,
     'filter[version]': build,
-    'fields[builds]': 'version,processingState,buildAudienceType,minOsVersion,expired,expirationDate',
+    'fields[builds]': 'version,processingState,buildAudienceType,minOsVersion,expired,expirationDate,usesNonExemptEncryption',
   });
   const deadline = Date.now() + 30 * 60 * 1000;
   const submitted = new Set();
+  let complianceSaved = false;
   let lastStatus;
   while (Date.now() < deadline) {
     let status = 'Awaiting the upload in App Store Connect';
@@ -121,7 +124,22 @@ export async function verifyInternalInstall(build) {
           const beta = await request(signing, '/v1/builds/' + id + '/buildBetaDetail', { allowMissing: true });
           const internalState = beta?.data?.attributes?.internalBuildState;
           status = internalState ?? 'Waiting for TestFlight details';
-          if (['EXPIRED', 'PROCESSING_EXCEPTION', 'MISSING_EXPORT_COMPLIANCE'].includes(internalState)) {
+          if (internalState === 'MISSING_EXPORT_COMPLIANCE') {
+            if (!resolveCompliance || attributes.usesNonExemptEncryption === true) {
+              throw Error('Apple reports ' + internalState + ' for build ' + build);
+            }
+            // This build uses HTTPS and WebKit authentication primitives. The
+            // package has no independent non-exempt encryption implementation.
+            if (attributes.usesNonExemptEncryption == null && !complianceSaved) {
+              await request(signing, '/v1/builds/' + id, {
+                method: 'PATCH',
+                data: { type: 'builds', id, attributes: { usesNonExemptEncryption: false } },
+              });
+              complianceSaved = true;
+              console.log('Saved the reviewed encryption exemption for Lexcoria ' + build);
+            }
+          }
+          if (['EXPIRED', 'PROCESSING_EXCEPTION'].includes(internalState)) {
             throw Error('Apple reports ' + internalState + ' for build ' + build);
           }
           if (['READY_FOR_BETA_TESTING', 'IN_BETA_TESTING'].includes(internalState)) {

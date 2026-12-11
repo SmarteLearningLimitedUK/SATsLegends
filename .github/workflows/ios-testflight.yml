@@ -11,6 +11,10 @@ on:
         description: Recheck an already uploaded Lexcoria internal build number
         default: ''
         type: string
+      resolve_compliance:
+        description: Apply the reviewed exemption to Lexcoria 101.50.2 in App Store Connect
+        type: boolean
+        default: false
 
 permissions:
   # GitHub requires write-role access to download unpublished drafts.
@@ -179,4 +183,5 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY_P8: ${{ secrets.ASC_PRIVATE_KEY_P8 }}
           LEXCORIA_BUILD: ${{ inputs.verify_build }}
-        run: node --input-type=module -e "import {verifyInternalInstall} from './variants/lexcoria/scripts/verify-internal-install.mjs'; await verifyInternalInstall(process.env.LEXCORIA_BUILD)"
+          LEXCORIA_RESOLVE_COMPLIANCE: ${{ inputs.resolve_compliance }}
+        run: node --input-type=module -e "import {verifyInternalInstall} from './variants/lexcoria/scripts/verify-internal-install.mjs'; await verifyInternalInstall(process.env.LEXCORIA_BUILD, {resolveCompliance: process.env.LEXCORIA_RESOLVE_COMPLIANCE === 'true'})"
