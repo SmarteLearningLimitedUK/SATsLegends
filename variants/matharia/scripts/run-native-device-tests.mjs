@@ -171,6 +171,27 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     save();
     run('xcrun', ['simctl', 'boot', device]);
     run('xcrun', ['simctl', 'bootstatus', device, '-b'], {timeout: 300000});
+    if (result.gameplayAccessFixture && process.env.QA_WARM_WEBKIT === '1') {
+      result.phase = 'cold-native-webview';
+      save();
+      run('xcrun', ['simctl', 'install', device, app], {timeout:120000});
+      const started = Date.now();
+      run('env', ['SIMCTL_CHILD_MATHARIA_QA_ROUTE=/play', 'SIMCTL_CHILD_MATHARIA_QA_ACCESS=unlocked', 'xcrun', 'simctl', 'launch',
+        device, manifest.bundleId, '--matharia-native-ui-test'], {timeout:120000});
+      const container = run('xcrun', ['simctl','get_app_container',device,manifest.bundleId,'data']);
+      const trace = join(container.stdout, 'Documents', 'matharia-simulator-trace.log');
+      let welcomeReady = false;
+      while (Date.now() - started < 90000) {
+        if (existsSync(trace) && /"buttons":\[[^\]]*"(Skip intro|Start adventure)"/.test(readFileSync(trace, 'utf8'))) {
+          welcomeReady = true;
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+      result.coldWelcome = {ready: welcomeReady, elapsedMs: Date.now()-started, launch: 'simctl without XCTest'};
+      save();
+      run('xcrun', ['simctl','terminate',device,manifest.bundleId], {allowed:true,timeout:30000});
+    }
     const xcresult = join(out, 'DeviceTests.xcresult');
     result.phase = 'native-ui-tests';
     save();

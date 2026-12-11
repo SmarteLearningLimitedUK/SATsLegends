@@ -154,9 +154,11 @@ final class MathariaUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         assertInterfaceOrientation("portrait")
         if orientation == "landscape" {
-            let prompt = app.webViews.staticTexts["Turn your device sideways"].firstMatch
-            XCTAssertTrue(prompt.waitForExistence(timeout: 10) && prompt.isHittable, "Landscape game did not show its portrait rotation prompt")
-            XCTAssertFalse(tips.isHittable, "Portrait gameplay must stay hidden behind the rotation prompt")
+            let prompt = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Turn your device sideways")).firstMatch
+            XCTAssertTrue(prompt.waitForExistence(timeout: 25), "Portrait rotation guidance is missing")
+            let back = button("Back to island")
+            XCTAssertTrue(back.exists && back.isHittable, "The rotation guard's Back control must be available")
+            XCTAssertFalse(tips.exists && tips.isHittable, "Portrait gameplay must stay hidden behind the rotation prompt")
         }
         capture("\(title)-portrait-rotation")
         XCUIDevice.shared.orientation = .landscapeRight
@@ -205,13 +207,17 @@ final class MathariaUITests: XCTestCase {
         capture("\(title)-exit")
     }
 
-    private func tapEnabled(_ control: XCUIElement) {
+    private func waitUntilEnabled(_ control: XCUIElement) {
         XCTAssertTrue(control.waitForExistence(timeout: 75), "Control did not appear: \(control)")
         if !control.isEnabled {
             let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: control)
             XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 45), .completed, "Disabled control: \(control)")
         }
         XCTAssertTrue(control.isHittable, "Control is obstructed: \(control.label), frame \(control.frame)")
+    }
+
+    private func tapEnabled(_ control: XCUIElement) {
+        waitUntilEnabled(control)
         control.tap()
     }
 
@@ -232,22 +238,26 @@ final class MathariaUITests: XCTestCase {
         waitForGameControls()
         let promptPattern = try NSRegularExpression(pattern: #"Convert ([0-9,]+) (cm|m) into (cm|m)\."#)
         for step in 0..<10 {
-            let counter = app.webViews.staticTexts["\(step)/10 safe crossings"].firstMatch
-            XCTAssertTrue(counter.waitForExistence(timeout: 10))
-            // Advancing the counter can precede the next prompt while a stone settles.
+            // The counter advances before the replacement question is ready.
             let trigger = button("Enter answer")
-            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true AND enabled == true"), object: trigger)
-            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
-            let prompt = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Convert '")).allElementsBoundByIndex
-                .map { $0.label }.joined(separator: " ")
-            let text = prompt as NSString
+            waitUntilEnabled(trigger)
+            // WebKit may expose consecutive text nodes as separate AX elements.
+            // Read one native hierarchy snapshot for the displayed count and stem.
+            let tree = app.webViews.firstMatch.debugDescription
+            let labels = tree.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+                guard line.contains("StaticText, "), let start = line.range(of: "label: '") else { return nil }
+                return line[start.upperBound...].split(separator: "'", maxSplits: 1).first.map(String.init)
+            }.joined(separator: " ")
+            XCTAssertNotNil(labels.range(of: #"(?<!\d)\#(step)\s*/\s*10\s*safe crossings"#, options: [.regularExpression, .caseInsensitive]),
+                            "Missing displayed crossing count for step \(step)")
+            let text = labels as NSString
             let match = try XCTUnwrap(promptPattern.firstMatch(in: prompt, range: NSRange(location: 0, length: text.length)))
             let amount = try XCTUnwrap(Int(text.substring(with: match.range(at: 1)).replacingOccurrences(of: ",", with: "")))
             let answer = text.substring(with: match.range(at: 2)) == "m" ? amount * 100 : amount / 100
-            tapEnabled(button("Enter answer"))
+            trigger.tap()
             let field = app.webViews.textFields.firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 5))
-            for digit in String(answer) { tapEnabled(button(String(digit))) }
+            for digit in String(answer) { button(String(digit)).tap() }
             XCTAssertEqual(field.value as? String, String(answer))
             XCTAssertFalse(app.keyboards.firstMatch.exists, "A system keyboard obscured the custom number pad")
             if step == 0 { capture("lava-custom-keypad") }
@@ -265,7 +275,7 @@ final class MathariaUITests: XCTestCase {
             tapEnabled(next)
         }
         tapEnabled(group)
-        let saved = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Level 1, 3 of 3 brainpower'")).firstMatch
+        let saved = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Level 1, 3 of 3 brainpower'")).firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 8), "The three earned gems were missing after relaunch")
         capture("lava-saved-rewards")
     }

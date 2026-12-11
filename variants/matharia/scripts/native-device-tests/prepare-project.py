@@ -139,6 +139,27 @@ if args.scope == 'rotation' or args.gameplay_access_fixture:
               }
         """.rstrip())
         fixture = fixture.replace('let script = """', 'MathariaQATrace.record("native launch " + route)\n            let script = """')
+        fixture = fixture.replace('let script = """', '''
+            for delay in [8.0, 40.0, 85.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let view = self?.webView else { return }
+                    let visible = view.window?.isKeyWindow ?? false
+                    MathariaQATrace.record("native web " + (view.url?.path ?? "nil") + " key=" + String(visible) + " loading=" + String(view.isLoading) + " progress=" + String(view.estimatedProgress))
+                    view.evaluateJavaScript("[location.protocol,location.pathname,document.readyState,document.body?.innerText?.slice(0,120)].join('|')") { value, error in
+                        MathariaQATrace.record("native eval " + (error?.localizedDescription ?? String(describing: value)))
+                    }
+                }
+            }
+            let script = """''')
+        # Optional anchors support previous posture logic and the new candidate.
+        def swift_trace(marker, expression):
+            global swift
+            if marker in swift:
+                swift = swift.replace(marker, '#if DEBUG && targetEnvironment(simulator)\n        MathariaQATrace.record(' + expression + ')\n        #endif\n        ' + marker)
+        swift_trace('allowsLandscape = orientation == "landscape"', '"native screen request " + orientation + " pose=" + String(UIDevice.current.orientation.rawValue)')
+        swift_trace('let target: UIInterfaceOrientation', '"native orientation current=" + String(current.rawValue) + " pose=" + String(UIDevice.current.orientation.rawValue) + " landscapeAllowed=" + String(allowsLandscape) + " handoff=" + String(handingOffToSystem)')
+        swift_trace('guard current != target else { return }', '"native orientation target=" + String(target.rawValue) + " current=" + String(current.rawValue)')
+        swift_trace('NSLog("Matharia: screen orientation request could not resize the window")', '"native orientation request rejected"')
         trace_js = """
               const describeControl=s=>{
                 const el=document.querySelector(s);if(!el)return null;
@@ -157,7 +178,8 @@ if args.scope == 'rotation' or args.gameplay_access_fixture:
               },true);
               for(const milliseconds of [1200,5500,12000,30000,60000])setTimeout(()=>readScreen('screen'),milliseconds);
         """
-    fixture = fixture.replace("if(location.protocol==='capacitor:'){", "if(location.protocol==='capacitor:'){" + trace_js.rstrip() + "\n")
+    first_mark = "window.webkit.messageHandlers.mathariaQaTrace.postMessage('web document '+location.protocol+location.pathname);" if args.gameplay_access_fixture else ""
+    fixture = fixture.replace("if(location.protocol==='capacitor:'){", first_mark + "\n            if(location.protocol==='capacitor:'){" + trace_js.rstrip() + "\n")
     swift += """
 #if DEBUG && targetEnvironment(simulator)
 final class MathariaQATrace: NSObject, WKScriptMessageHandler {
