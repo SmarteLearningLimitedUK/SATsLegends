@@ -46,92 +46,64 @@ final class LexcoriaUITests: XCTestCase {
                        "Expected a \(landscape ? "landscape" : "portrait") window")
     }
 
-    private func openWelcome() {
+    private func launch(_ scenario: String) {
+        app.launchEnvironment["LEXCORIA_QA_SCENARIO"] = scenario
+        app.launch()
         require(app.webViews.firstMatch, timeout: 90)
-        let start = button("Start adventure")
-        let skip = button("Skip intro")
-        let ready = NSPredicate { _, _ in (skip.exists && skip.isHittable) || (start.exists && start.isHittable) }
-        let outcome = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 90)
-        if outcome != .completed { captureFailure("welcome-missing") }
-        XCTAssertEqual(outcome, .completed, "App did not reach the intro or welcome screen")
-        if skip.exists && skip.isHittable { skip.tap() }
-        require(start, hittable: true)
+    }
+
+    private func textContaining(_ label: String) -> XCUIElement {
+        app.webViews.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS[c] %@", label)).firstMatch
     }
 
     func testColdLaunch() {
-        app.launch()
-        openWelcome()
+        launch("signed-out")
         requireLandscape(false)
+        require(button("Sign in"), hittable: true)
+        XCTAssertTrue(app.webViews.secureTextFields.firstMatch.exists, "Parent sign-in should show a password field")
+        let recovery = app.webViews.links["Forgot password?"].firstMatch
+        require(recovery, hittable: true)
+        recovery.tap()
+        require(button("Send reset email"), hittable: true)
     }
 
     func testLandscapeRotationAndResume() {
-        app.launch()
-        openGPSGrounds()
-        selectGame("Cohesion Connector")
-        let practice = button("Play Cohesion Connector Practice")
-        require(practice, hittable: true)
-        practice.tap()
-        let prompt = button("Back to island")
-        let tips = button("Tips: how to play")
-        require(prompt, hittable: true)
-        requireLandscape(false)
-        XCTAssertFalse(tips.isHittable)
-
-        XCUIDevice.shared.orientation = .landscapeLeft
+        launch("rotate")
+        XCUIDevice.shared.orientation = .landscapeRight
         requireLandscape(true)
-        let briefing = button("Close practice briefing")
-        let playable = NSPredicate { _, _ in briefing.isHittable || tips.isHittable }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: playable, object: nil)], timeout: 25), .completed)
-        if briefing.isHittable { briefing.tap() }
+        let tips = button("Tips: how to play")
         require(tips, hittable: true)
-        XCTAssertFalse(prompt.isHittable)
-
-        XCUIDevice.shared.orientation = .portrait
-        requireLandscape(false)
-        require(prompt, hittable: true)
-        XCTAssertFalse(tips.isHittable)
+        tips.tap()
+        let close = button("Close help")
+        require(close, hittable: true)
+        close.tap()
 
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
         app.activate()
-        require(prompt, hittable: true)
-        XCUIDevice.shared.orientation = .landscapeRight
         requireLandscape(true)
         require(tips, hittable: true)
-        XCTAssertFalse(prompt.isHittable)
+        button("Back").tap()
+        let island = button("Back to islands")
+        require(island, hittable: true)
+        XCUIDevice.shared.orientation = .portrait
+        requireLandscape(false)
+        require(island, hittable: true)
     }
 
     func testSavedProgressSurvivesRelaunch() {
-        // The simulator's initial fixture is written once by the bundled page.
-        app.launch()
-        checkSavedMission()
+        launch("build-save")
+        let next = button("Next hero")
+        require(next, hittable: true)
+        next.tap()
+        require(textContaining("Bran"))
+        button("Begin adventure").tap()
+        require(button("Select GPS Grounds"))
         app.terminate()
-        app.launch()
-        checkSavedMission()
-    }
 
-    private func checkSavedMission() {
-        openGPSGrounds()
-        selectGame("Grammar Gauntlet")
-        let progress = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "1/5 levels complete")).firstMatch
-        require(progress)
-        // WebKit exposes HTML buttons with aria-pressed as switches.
-        let savedLevel = app.webViews.switches["Complete Level 1, 2 of 3 brainpower"].firstMatch
-        require(savedLevel)
-    }
-
-    private func openGPSGrounds() {
-        openWelcome()
-        button("Start adventure").tap()
-        let explore = button("Explore Island")
-        require(explore, hittable: true)
-        explore.tap()
-        require(button("Back to islands"))
-    }
-
-    private func selectGame(_ title: String) {
-        let game = button(title)
-        require(game, hittable: true)
-        game.tap()
+        launch("restore-save")
+        require(textContaining("137 XP"))
+        require(textContaining("Bran"))
     }
 }

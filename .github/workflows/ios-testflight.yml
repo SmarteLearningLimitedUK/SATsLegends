@@ -3,30 +3,14 @@ name: Lexcoria TestFlight
 on:
   workflow_dispatch:
     inputs:
-      candidate_tag:
-        description: Draft release tag containing the Lexcoria native candidate
-        required: true
-        type: string
-      candidate_sha256:
-        description: SHA-256 of the Lexcoria native candidate ZIP
-        required: true
-        type: string
       upload:
-        description: Sign and upload after simulator compilation
+        description: Sign the verified candidate and upload it for internal testing
         default: false
         type: boolean
-      review_build:
-        description: Submit Lexcoria build 100.82.1 for invitation-only Beta App Review
-        default: false
-        type: boolean
-      internal_build:
-        description: Enable Lexcoria build 100.87.1 for existing personal internal testing
-        default: false
-        type: boolean
-      internal_only_upload:
-        description: Upload a TestFlight Internal Only build
-        default: false
-        type: boolean
+      verify_build:
+        description: Recheck an already uploaded Lexcoria internal build number
+        default: ''
+        type: string
 
 permissions:
   # GitHub requires write-role access to download unpublished drafts.
@@ -38,7 +22,7 @@ concurrency:
 
 jobs:
   native-tests:
-    if: ${{ !inputs.review_build && !inputs.internal_build }}
+    if: inputs.verify_build == ''
     runs-on: xcode-27
     timeout-minutes: 40
     env: &lexcoria_sdk
@@ -66,8 +50,8 @@ jobs:
         name: Fetch and verify native candidate
         env:
           GH_TOKEN: ${{ github.token }}
-          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
-          CANDIDATE_SHA256: ${{ inputs.candidate_sha256 }}
+          CANDIDATE_TAG: lexcoria-ios-20261211-b30c9efd
+          CANDIDATE_SHA256: b30c9efd5daf52fae8522bd1a49b123afae62eb9a64695cf192f246e7708e66f
         shell: bash
         run: |
           set -euo pipefail
@@ -78,7 +62,7 @@ jobs:
           gh release download "$CANDIDATE_TAG" --repo "$GITHUB_REPOSITORY" --pattern lexcoria-native-candidate.zip --dir "$dir"
           printf '%s  %s\n' "$CANDIDATE_SHA256" "$dir/lexcoria-native-candidate.zip" | shasum -a 256 --check
           ditto -x -k "$dir/lexcoria-native-candidate.zip" "$dir"
-          config="$dir/variants/lexcoria/native/ios/App/App/capacitor.config.json"
+          config="$dir/native/ios/App/App/capacitor.config.json"
           [[ "$(plutil -extract appId raw -o - "$config")" == "$LEXCORIA_BUNDLE_ID" ]]
           [[ "$(plutil -extract appName raw -o - "$config")" == "Lexcoria" ]]
           if plutil -extract server.url raw -o - "$config" >/dev/null 2>&1; then
@@ -92,7 +76,7 @@ jobs:
           dir="$RUNNER_TEMP/lexcoria-simulator"
           mkdir -p "$dir"
           ditto -x -k "$RUNNER_TEMP/lexcoria/lexcoria-native-candidate.zip" "$dir"
-          project="$dir/variants/lexcoria/native/ios/App"
+          project="$dir/native/ios/App"
           python3 variants/lexcoria/scripts/native-tests/prepare-project.py "$project"
           plutil -lint "$project/App.xcodeproj/project.pbxproj"
           device="$(xcrun simctl create 'Lexcoria QA' com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-2)"
@@ -135,11 +119,12 @@ jobs:
             fi
             echo 'XCTest crashed before running the checks. Restarting the simulator for one retry.'
             xcrun simctl shutdown "$device" || true
+            xcrun simctl boot "$device"
           done
           cat "$dir/test-summary.json"
           app="$dir/DerivedData/Build/Products/Debug-iphonesimulator/App.app"
           [[ "$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")" == "$LEXCORIA_BUNDLE_ID" ]]
-          [[ "$(plutil -extract MinimumOSVersion raw -o - "$app/Info.plist")" == '15.0' ]]
+          [[ "$(plutil -extract MinimumOSVersion raw -o - "$app/Info.plist")" == '16.4' ]]
           test -f "$app/public/index.html"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -154,10 +139,10 @@ jobs:
             ${{ runner.temp }}/lexcoria-simulator/test-attachments-*/manifest.json
   testflight:
     needs: native-tests
-    if: inputs.upload
+    if: inputs.upload && inputs.verify_build == ''
     runs-on: xcode-27
     environment: ios-testflight
-    timeout-minutes: 20
+    timeout-minutes: 60
     env: *lexcoria_sdk
     steps:
       - *checkout
@@ -172,29 +157,25 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY_P8: ${{ secrets.ASC_PRIVATE_KEY_P8 }}
-          LEXCORIA_INTERNAL_ONLY: ${{ inputs.internal_only_upload }}
+          LEXCORIA_INTERNAL_ONLY: 'true'
         run: node variants/lexcoria/scripts/upload-testflight.mjs "$RUNNER_TEMP/lexcoria"
-  beta-review:
-    if: inputs.review_build || inputs.internal_build
-    permissions:
-      contents: read
+  verify-install:
+    if: inputs.verify_build != ''
     runs-on: ubuntu-latest
     environment: ios-testflight
-    timeout-minutes: 5
+    permissions:
+      contents: read
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: |
-            variants/matharia/scripts
-            variants/lexcoria/scripts
+      - *checkout
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify and configure Lexcoria TestFlight
+      - name: Check the existing internal build in App Store Connect
         env:
           APPLE_TEAM_ID: D8L3PZ8Y72
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY_P8: ${{ secrets.ASC_PRIVATE_KEY_P8 }}
-          LEXCORIA_INTERNAL_BUILD: ${{ inputs.internal_build }}
-        run: node variants/lexcoria/scripts/submit-beta-review.mjs
+          LEXCORIA_BUILD: ${{ inputs.verify_build }}
+        run: node --input-type=module -e "import {verifyInternalInstall} from './variants/lexcoria/scripts/verify-internal-install.mjs'; await verifyInternalInstall(process.env.LEXCORIA_BUILD)"

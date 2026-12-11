@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from shutil import copyfile
+import re
 import sys
 import xml.etree.ElementTree as ET
 
@@ -17,24 +18,40 @@ tests = project / 'LexcoriaUITests'
 tests.mkdir()
 copyfile(Path(__file__).with_name('LexcoriaUITests.swift'), tests / 'LexcoriaUITests.swift')
 
-# Only the extracted simulator project gets a save fixture. The guard survives a
-# reload, so a failed save on the second launch cannot be hidden by reseeding.
+# Keep synthetic account traffic in the disposable simulator project. The
+# signed archive is built from a separately extracted, hash-verified candidate.
 page = project / 'App/public/index.html'
 html = page.read_text(encoding='utf-8')
 assert html.count('<head>') == 1
-fixture = '''<script>
-if (!localStorage.getItem('lexcoria-sdk27-fixture-loaded')) {
-  localStorage.setItem('lexcoria-ios-player-v1', JSON.stringify({playerName: 'Lexcoria QA', avatarId: 'barratt',
-    level: 1, xp: 40, unlockedIslands: [1], levelStars: {'1-7': 2}, completedLevels: {'1': [7]}}));
-  localStorage.setItem('lexcoria-ios-progression-v1', JSON.stringify({version: 3, state: {
-    player: {avatarId: 'barratt', level: 1, currentXp: 40, totalXpEarned: 40}, totalStars: 2,
-    levels: {'1-7': {levelId: '1-7', unlocked: true, completed: true, bestStars: 2, bestScore: 5,
-      bestAccuracy: 0.8, bestTimeMs: null, timesPlayed: 1, firstClearXpAwarded: true}}
-  }}));
-  localStorage.setItem('lexcoria-sdk27-fixture-loaded', 'true');
-}
-</script>'''
-page.write_text(html.replace('<head>', '<head>\n' + fixture, 1), encoding='utf-8')
+fixture = Path(__file__).with_name('simulator-account.js').read_text(encoding='utf-8')
+page.write_text(html.replace('<head>', '<head>\n<script>\n' + fixture + '\n</script>', 1), encoding='utf-8')
+
+account_origins = set()
+for bundle in (page.parent / 'assets').glob('*.js'):
+    source = bundle.read_text(encoding='utf-8')
+    origins = re.findall(r'https://[a-z0-9]{20}\.supabase\.co\b', source)
+    account_origins.update(origins)
+    if origins:
+        for origin in set(origins):
+            source = source.replace(origin, 'https://lexcoria-simulator.invalid')
+        bundle.write_text(source, encoding='utf-8')
+assert len(account_origins) == 1, 'Expected one configured account origin in the simulator bundle'
+
+controller = project / 'App/SceneDelegate.swift'
+native = controller.read_text(encoding='utf-8')
+anchor = 'final class GameViewController: CAPBridgeViewController {'
+assert native.count(anchor) == 1
+scenario_reader = """
+    override func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
+        let config = super.webViewConfiguration(for: instanceConfiguration)
+        if let scenario = ProcessInfo.processInfo.environment["LEXCORIA_QA_SCENARIO"],
+           ["signed-out", "rotate", "build-save", "restore-save"].contains(scenario) {
+            config.applicationNameForUserAgent = (config.applicationNameForUserAgent ?? "") + " LexcoriaNativeQA/\\(scenario)"
+        }
+        return config
+    }
+"""
+controller.write_text(native.replace(anchor, anchor + '\n' + scenario_reader), encoding='utf-8')
 
 app = '504EC3031FED79650016851F'
 project_id = '504EC2FC1FED79650016851F'
