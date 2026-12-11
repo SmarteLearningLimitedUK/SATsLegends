@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   simulator:
-    name: Device ${{ matrix.profile }}
+    name: Device ${{ matrix.profile }} (${{ matrix.shard }})
     runs-on: xcode-27
     timeout-minutes: 45
     permissions:
@@ -16,11 +16,12 @@ jobs:
       fail-fast: false
       matrix:
         profile: [iphone-17, ipad-mini]
+        shard: [navigation, games, completion]
     env:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke
       QA_GAMEPLAY_ACCESS_FIXTURE: 1
-      QA_CANARY_ONLY: 1
+      QA_SMOKE_SHARD: ${{ matrix.shard }}
       QA_IOS: latest
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -45,7 +46,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-${{ matrix.profile }}
+          name: native-${{ matrix.profile }}-${{ matrix.shard }}
           path: |
             qa-artifacts/native-device-qa/**/*.json
             qa-artifacts/native-device-qa/**/*.log

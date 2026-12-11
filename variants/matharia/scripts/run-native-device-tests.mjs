@@ -28,6 +28,18 @@ function expectedTestCount(gameCases, scope) {
   return scope === 'rotation' ? 3 : gameCases + 5 + (scope === 'smoke' ? 0 : 6);
 }
 
+export function smokeShardCases(shard, cases) {
+  if (shard == null || shard === '') return null;
+  const names = {
+    games: cases.map((game, index) => `testGame_${String(index).padStart(3, '0')}_${game.key}`),
+    navigation: ['testIslandGameCarousel', 'testPortraitDefaultWhenLaunchedSideways',
+      'testUnsubscribedPaidAccessRemainsLocked', 'testWelcomeOpensNativeAdventure'],
+    completion: ['testLavaPathCompletesWithTouchKeypad'],
+  };
+  if (!Object.hasOwn(names, shard)) throw Error('Unknown smoke shard.');
+  return names[shard];
+}
+
 export function completeTestEvidence(summary, gameCases, scope) {
   const expected = expectedTestCount(gameCases, scope);
   return !!summary && summary.totalTestCount === expected && summary.passedTests === expected &&
@@ -55,8 +67,11 @@ async function main() {
   const candidateRoot = join(work, 'candidate');
   mkdirSync(candidateRoot);
   const result = {profile, requestedDeviceType: deviceTypes[profile], requestedRuntime: process.env.QA_IOS || 'latest',
+    shard: process.env.QA_SMOKE_SHARD || null,
     diagnosticOnly: process.env.QA_CANARY_ONLY === '1',
     gameplayAccessFixture: process.env.QA_GAMEPLAY_ACCESS_FIXTURE === '1',
+    supportCondition: process.env.QA_GAMEPLAY_ACCESS_FIXTURE === '1'
+      ? 'Isolated learner: No Time Limit and Relaxed Practice' : 'Standard defaults',
     scope, candidateSha256: manifest.sha256, ciCommit: process.env.GITHUB_SHA, ciRun: process.env.GITHUB_RUN_ID,
     startedAt: new Date().toISOString(), status: 'running', phase: 'candidate-verification', physicalDeviceVerified: false,
     limitations: ['Simulator does not establish hardware performance, haptics, real payment or Apple sign-in correctness.',
@@ -78,7 +93,7 @@ async function main() {
         throw Error(`${command} ${args[0]} failed (${p.status}); see ${log || 'output'}`);
       }
     }
-    return {status: p.status, stdout: p.stdout?.trim() || '', stderr: p.stderr || ''};
+    return {status: p.status, error: p.error?.message, stdout: p.stdout?.trim() || '', stderr: p.stderr || ''};
   };
   let device;
   let video;
@@ -130,6 +145,9 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     if (result.diagnosticOnly) fixtureArgs.push('--canary');
     run('python3', [prepare, candidateRoot, '--scope', scope, ...fixtureArgs]);
     const cases = JSON.parse(readFileSync(join(candidateRoot, 'selected-native-cases.json'), 'utf8'));
+    if (result.shard && (scope !== 'smoke' || result.diagnosticOnly)) throw Error('Shards apply only to a full native smoke run.');
+    const selectedMethods = smokeShardCases(result.shard, cases);
+    if (selectedMethods) result.requiredMethods = selectedMethods;
     writeFileSync(join(out, 'selected-cases.json'), JSON.stringify(cases, null, 2));
     result.plannedGameCases = cases.length;
     run('plutil', ['-lint', project]);
@@ -160,29 +178,35 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       video = spawn('xcrun', ['simctl', 'io', device, 'recordVideo', '--codec=h264', join(out, 'native-smoke.mp4')], {stdio: 'ignore'});
       video.on('error', error => {result.videoError = error.message;});
     }
-    const filter = result.diagnosticOnly ? ['-only-testing:MathariaUITests/MathariaUITests/testReadinessScreens'] : [];
+    const methods = result.diagnosticOnly ? ['testReadinessScreens'] : selectedMethods || [];
+    const filter = methods.map(name => `-only-testing:MathariaUITests/MathariaUITests/${name}`);
     // Reserve time for result/trace export and cleanup before the CI job ends.
     const testTimeout = scope === 'smoke' ? 1500000 : scope === 'rotation' ? 900000 : 6300000;
     const execution = run('xcodebuild', [...common, ...filter, '-resultBundlePath', xcresult, '-parallel-testing-enabled', 'NO',
       '-maximum-concurrent-test-simulator-destinations', '1', 'test-without-building'], {log: 'tests.log', allowed: true, timeout: testTimeout});
     result.testExitCode = execution.status;
+    if (execution.error) result.testExecutionError = execution.error;
+    result.phase = 'collecting-native-evidence';
+    save();
     if (existsSync(xcresult)) {
-      const summary = run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', xcresult], {allowed: true});
+      const summary = run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', xcresult], {allowed: true, timeout:60000});
       if (summary.status === 0) {writeFileSync(join(out, 'test-summary.json'), summary.stdout); result.tests = JSON.parse(summary.stdout);}
-      run('xcrun', ['xcresulttool', 'export', 'attachments', '--path', xcresult, '--output-path', join(out, 'screenshots')], {allowed: true});
+      save();
+      run('xcrun', ['xcresulttool', 'export', 'attachments', '--path', xcresult, '--output-path', join(out, 'screenshots')], {allowed: true, timeout:120000});
     }
-    run('xcrun', ['simctl', 'spawn', device, 'log', 'show', '--last', '15m', '--style', 'compact', '--predicate', 'process == "App" AND (eventMessage CONTAINS "Matharia access" OR eventMessage CONTAINS "Matharia QA:" OR messageType == error)'], {log: 'app-system.log', allowed: true});
+    run('xcrun', ['simctl', 'spawn', device, 'log', 'show', '--last', '15m', '--style', 'compact', '--predicate', 'process == "App" AND (eventMessage CONTAINS "Matharia access" OR eventMessage CONTAINS "Matharia QA:" OR messageType == error)'], {log: 'app-system.log', allowed: true, timeout:90000});
     if (result.gameplayAccessFixture) {
       const container = run('xcrun', ['simctl','get_app_container',device,manifest.bundleId,'data'], {allowed:true});
       const trace = join(container.stdout,'Documents','matharia-simulator-trace.log');
       if (container.status===0 && existsSync(trace)) writeFileSync(join(out,'gameplay-view.log'),readFileSync(trace));
     }
-    result.expectedTests = result.diagnosticOnly ? 1 : expectedTestCount(cases.length, scope);
-    const complete = result.diagnosticOnly
-      ? result.tests?.totalTestCount === 1 && result.tests?.passedTests === 1 && result.tests?.skippedTests === 0
+    result.expectedTests = methods.length || expectedTestCount(cases.length, scope);
+    const complete = methods.length
+      ? result.tests?.totalTestCount === methods.length && result.tests?.passedTests === methods.length && result.tests?.failedTests === 0 && result.tests?.skippedTests === 0
       : completeTestEvidence(result.tests, cases.length, scope);
     result.status = execution.status === 0 && complete ? 'passed' : 'failed';
-    result.nativeUIFlowChecksPassed = !result.diagnosticOnly && result.status === 'passed';
+    result.nativeShardChecksPassed = Boolean(result.shard) && result.status === 'passed';
+    result.nativeUIFlowChecksPassed = !result.shard && !result.diagnosticOnly && result.status === 'passed';
     if (result.status !== 'passed') throw Error('Native XCTest checks failed or required test evidence is incomplete; inspect xcresult and screenshots.');
   } catch (error) {
     if (result.status !== 'unavailable') result.status = 'failed';

@@ -140,11 +140,21 @@ if args.scope == 'rotation' or args.gameplay_access_fixture:
         """.rstrip())
         fixture = fixture.replace('let script = """', 'MathariaQATrace.record("native launch " + route)\n            let script = """')
         trace_js = """
-              const readScreen=(event,detail='')=>window.webkit.messageHandlers.mathariaQaTrace.postMessage(JSON.stringify({event,path:location.pathname,detail,protocol:location.protocol,width:innerWidth,height:innerHeight,bodyClass:document.body?.className,inert:document.querySelector('[inert]')?.className,ready:document.readyState,rootChildren:document.getElementById('root')?.childElementCount,stage:document.querySelector('.app-viewport')?.className,text:document.body?.innerText.slice(0,380),buttons:[...document.querySelectorAll('button')].slice(0,12).map(x=>x.getAttribute('aria-label')||x.textContent?.slice(0,40))}));
+              const describeControl=s=>{
+                const el=document.querySelector(s);if(!el)return null;
+                const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,top=document.elementFromPoint(x,y);
+                const scroll=el.closest('.mission-options-scroll');
+                return {rect:[r.left,r.top,r.width,r.height],disabled:el.disabled,hit:el.contains(top),top:top?.className?.toString(),scroll:scroll&&[scroll.scrollTop,scroll.clientHeight,scroll.scrollHeight]};
+              };
+              const readScreen=(event,detail='')=>window.webkit.messageHandlers.mathariaQaTrace.postMessage(JSON.stringify({event,play:describeControl('.mission-play-level'),webMs:Math.round(performance.now()),path:location.pathname,detail,protocol:location.protocol,width:innerWidth,height:innerHeight,bodyClass:document.body?.className,inert:document.querySelector('[inert]')?.className,ready:document.readyState,rootChildren:document.getElementById('root')?.childElementCount,stage:document.querySelector('.app-viewport')?.className,text:document.body?.innerText.slice(0,380),buttons:[...document.querySelectorAll('button')].slice(0,12).map(x=>x.getAttribute('aria-label')||x.textContent?.slice(0,40))}));
               window.addEventListener('error',e=>readScreen('error',e.message||e.target?.src||e.target?.href||e.target?.tagName||''),true);
               window.addEventListener('vite:preloadError',e=>readScreen('preload error',String(e.payload?.message||e.payload||'')));
               const originalError=console.error.bind(console);console.error=(...args)=>{readScreen('console error',args.map(a=>String(a?.message||a)).join(' ').slice(0,500));originalError(...args)};
               window.addEventListener('unhandledrejection',e=>readScreen('rejected',String(e.reason?.message||e.reason).slice(0,250)));
+              document.addEventListener('click',event=>{
+                const button=event.target?.closest?.('button');
+                if(button)setTimeout(()=>readScreen('after tap',button.getAttribute('aria-label')||button.textContent?.trim().slice(0,45)),400);
+              },true);
               for(const milliseconds of [1200,5500,12000,30000,60000])setTimeout(()=>readScreen('screen'),milliseconds);
         """
     fixture = fixture.replace("if(location.protocol==='capacitor:'){", "if(location.protocol==='capacitor:'){" + trace_js.rstrip() + "\n")
@@ -166,6 +176,10 @@ final class MathariaQATrace: NSObject, WKScriptMessageHandler {
 }
 #endif
 """
+embedded = fixture.split('let script = """\n', 1)[1].split('"""', 1)[0].splitlines()
+closing_indent = embedded.pop()
+assert closing_indent and not closing_indent.strip()
+assert all(not line or line.startswith(closing_indent) for line in embedded), 'Invalid indentation in Swift fixture string.'
 scene.write_text(swift.replace(anchor, anchor + fixture))
 
 def uid(n):

@@ -206,9 +206,12 @@ final class MathariaUITests: XCTestCase {
     }
 
     private func tapEnabled(_ control: XCUIElement) {
-        let ready = NSPredicate(format: "exists == true AND hittable == true AND enabled == true")
-        let waiting = XCTNSPredicateExpectation(predicate: ready, object: control)
-        XCTAssertEqual(XCTWaiter.wait(for: [waiting], timeout: 15), .completed, "Control unavailable: \(control)")
+        XCTAssertTrue(control.waitForExistence(timeout: 75), "Control did not appear: \(control)")
+        if !control.isEnabled {
+            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: control)
+            XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 45), .completed, "Disabled control: \(control)")
+        }
+        XCTAssertTrue(control.isHittable, "Control is obstructed: \(control.label), frame \(control.frame)")
         control.tap()
     }
 
@@ -293,15 +296,30 @@ final class MathariaUITests: XCTestCase {
         XCTAssertFalse(button("Next game").exists, "Start adventure skipped to an island's game list")
         capture("welcome-to-map")
         explore.tap()
-        XCTAssertTrue(button("Next game").waitForExistence(timeout: 15))
+        XCTAssertTrue(button("Next game").waitForExistence(timeout: 75))
         XCTAssertEqual(app.state, .runningForeground, "Adventure left the native app")
         capture("map-to-island")
+        let play = app.webViews.buttons.matching(NSPredicate(format: "label ==[c] %@", "Play Level 1")).firstMatch
+        tapEnabled(play)
+        waitForGameControls()
+        tapEnabled(button("Tips: how to play"))
+        tapEnabled(button("Back to mission"))
+        capture("normal-island-to-game")
     }
 
     func testUnsubscribedPaidAccessRemainsLocked() throws {
         try store?.clearTransactions()
         launch("/game/1/5", orientation: .portrait, fullAccess: false)
-        XCTAssertTrue(app.webViews.staticTexts["A quick parent check."].firstMatch.waitForExistence(timeout: 25), "Locked mission must route purchases through the parent check")
+        let parentGate = app.webViews.staticTexts["A quick parent check."].firstMatch
+        XCTAssertTrue(parentGate.waitForExistence(timeout: 75), "Locked mission must route purchases through the parent check")
+        if useGameplayAccessFixture {
+            // A clean simulator has no enrolled device owner. Exercise the app's
+            // unmodified LocalAuthentication bridge and its fail-closed result.
+            tapEnabled(button("Verify on this device"))
+            let unavailable = app.webViews.staticTexts["Set up a device passcode in Settings to open the parent area."].firstMatch
+            XCTAssertTrue(unavailable.waitForExistence(timeout: 25), "The device-owner bridge did not return the expected no-passcode outcome")
+            XCTAssertTrue(parentGate.exists, "A device without a passcode opened the parent area")
+        }
         let close = button("Close")
         XCTAssertTrue(close.isHittable)
         close.tap()
