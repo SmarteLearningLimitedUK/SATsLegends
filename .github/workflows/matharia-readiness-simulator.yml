@@ -1,0 +1,51 @@
+name: Matharia readiness simulator QA
+on:
+  push:
+    branches: ['codex/readiness-simulator-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    name: Device ${{ matrix.profile }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [iphone-17, ipad-mini]
+    env:
+      QA_DEVICE: ${{ matrix.profile }}
+      QA_SCOPE: smoke
+      QA_IOS: latest
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Read pinned draft asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(node -p "require('./variants/matharia/release/device-qa-candidate.json').tag")
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern matharia-mac-testflight-candidate.zip --dir "$RUNNER_TEMP/candidate"
+      - name: Run checksum-verified native tests
+        env:
+          CANDIDATE_ZIP: ${{ runner.temp }}/candidate/matharia-mac-testflight-candidate.zip
+        run: node variants/matharia/scripts/run-native-device-tests.mjs
+      - name: Retain test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.profile }}
+          path: |
+            qa-artifacts/native-device-qa/**/*.json
+            qa-artifacts/native-device-qa/**/*.log
+          retention-days: 14
+          if-no-files-found: warn

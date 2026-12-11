@@ -1,0 +1,11 @@
+{
+  "tag": "matharia-ci-20261211-readiness-fixes",
+  "asset": "matharia-mac-testflight-candidate.zip",
+  "sha256": "4c0ca3fbf673b71c607a5157e4c976ab8a81589185af0b0ff2dcb5dba7224446",
+  "bundleId": "com.smartelearning.satslegends",
+  "minimumIOS": "16.4",
+  "sourceGitHead": "4369e4cffd58739cfeb17ecf7c3aa6f6803d0453",
+  "internalTestingOnly": false,
+  "closedBetaOnly": false,
+  "sourceFingerprint": "05569817851918ad2ebbf2a62d3a7c96ec2b4d72e450d51b55879b1d293cde57"
+}
