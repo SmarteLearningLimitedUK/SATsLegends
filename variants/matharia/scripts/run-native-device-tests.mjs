@@ -62,7 +62,10 @@ async function main() {
     limitations: ['Simulator does not establish hardware performance, haptics, real payment or Apple sign-in correctness.',
       'Screenshots require visual review; this suite does not automatically certify all text contrast or animation frames.',
       scope === 'rotation' ? 'Focused rotation regression only: opening upright, turning back upright during play, background/resume, already-sideways entry and leaving the prompt to usable island controls. No general orientation-lock, game-completion or purchase certification.' : 'Game checks cover launch/help/rotation/background/navigation and available numeric entry, not every winning strategy.']};
-  const save = () => writeFileSync(join(out, 'result.json'), JSON.stringify(result, null, 2) + '\n');
+  const save = () => {
+    writeFileSync(join(out, 'result.json'), JSON.stringify(result, null, 2) + '\n');
+    console.log(`[${new Date().toISOString()}] ${profile}: ${result.phase} (${result.status})`);
+  };
   const run = (command, args, {cwd = candidateRoot, log, allowed = false, timeout = scope === 'rotation' ? 900000 : 3600000} = {}) => {
     const fd = log ? openSync(join(out, log), 'w') : null;
     let p;
@@ -103,6 +106,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     }
     result.verifiedWebFiles = Object.keys(candidate.webFiles).length;
     result.phase = 'simulator-discovery';
+    save();
     result.xcode = run('xcodebuild', ['-version']).stdout;
     const inventory = {
       runtimes: JSON.parse(run('xcrun', ['simctl', 'list', 'runtimes', '--json']).stdout).runtimes,
@@ -137,7 +141,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       'CODE_SIGNING_ALLOWED=YES', 'CODE_SIGNING_REQUIRED=YES', 'CODE_SIGN_IDENTITY=-',
       'CODE_SIGN_STYLE=Manual', 'DEVELOPMENT_TEAM='];
     result.phase = 'native-compilation';
-    run('xcodebuild', [...common, 'build-for-testing'], {log: 'build.log'});
+    save();
+    run('xcodebuild', [...common, 'build-for-testing'], {log: 'build.log', ...(scope === 'smoke' ? {timeout: 600000} : {})});
     result.compiled = true;
     const app = join(derived, 'Build/Products/Debug-iphonesimulator/App.app');
     run('codesign', ['--verify', '--deep', '--strict', app]);
@@ -147,16 +152,19 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     result.phase = 'simulator-boot';
     save();
     run('xcrun', ['simctl', 'boot', device]);
-    run('xcrun', ['simctl', 'bootstatus', device, '-b']);
+    run('xcrun', ['simctl', 'bootstatus', device, '-b'], {timeout: 300000});
     const xcresult = join(out, 'DeviceTests.xcresult');
     result.phase = 'native-ui-tests';
+    save();
     if (scope === 'smoke' && process.env.QA_RECORD_VIDEO === '1') {
       video = spawn('xcrun', ['simctl', 'io', device, 'recordVideo', '--codec=h264', join(out, 'native-smoke.mp4')], {stdio: 'ignore'});
       video.on('error', error => {result.videoError = error.message;});
     }
     const filter = result.diagnosticOnly ? ['-only-testing:MathariaUITests/MathariaUITests/testReadinessScreens'] : [];
+    // Reserve time for result/trace export and cleanup before the CI job ends.
+    const testTimeout = scope === 'smoke' ? 1500000 : scope === 'rotation' ? 900000 : 6300000;
     const execution = run('xcodebuild', [...common, ...filter, '-resultBundlePath', xcresult, '-parallel-testing-enabled', 'NO',
-      '-maximum-concurrent-test-simulator-destinations', '1', 'test-without-building'], {log: 'tests.log', allowed: true, timeout: scope === 'rotation' ? 900000 : 6300000});
+      '-maximum-concurrent-test-simulator-destinations', '1', 'test-without-building'], {log: 'tests.log', allowed: true, timeout: testTimeout});
     result.testExitCode = execution.status;
     if (existsSync(xcresult)) {
       const summary = run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', xcresult], {allowed: true});

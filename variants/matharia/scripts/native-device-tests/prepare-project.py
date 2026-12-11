@@ -114,13 +114,32 @@ if args.scope == 'rotation' or args.gameplay_access_fixture:
               for(const type of ['pointerdown','pointerup','pointercancel','click'])document.addEventListener(type,event=>{const node=event.target instanceof Element?event.target:null;const target=(node?.closest('button')?.textContent||node?.tagName||'unknown').slice(0,80);trace(type,target);if(type==='click')setTimeout(()=>trace('after click',target),300);},true);
     """
     if args.gameplay_access_fixture:
+        anchor_route = "history.replaceState(null,'',\\(routeJSON)[0]);"
+        assert fixture.count(anchor_route) == 1
+        fixture = fixture.replace(anchor_route, """
+              const target=\\(routeJSON)[0];readScreen('document start',target);
+              if(target!=='/play'){
+                let delivered=false;
+                const navigate=()=>{
+                  if(delivered||!document.querySelector('#root button'))return;
+                  delivered=true;observer.disconnect();setTimeout(()=>{
+                    history.pushState({idx:(history.state?.idx??0)+1},'',target);
+                    window.dispatchEvent(new PopStateEvent('popstate',{state:history.state}));
+                    readScreen('requested route',target);
+                  },0);
+                };
+                const observer=new MutationObserver(navigate);
+                observer.observe(document,{childList:true,subtree:true});navigate();
+              }
+        """)
+        fixture = fixture.replace('let script = """', 'MathariaQATrace.record("native launch " + route)\n            let script = """')
         trace_js = """
               const readScreen=(event,detail='')=>window.webkit.messageHandlers.mathariaQaTrace.postMessage(JSON.stringify({event,path:location.pathname,detail,protocol:location.protocol,width:innerWidth,height:innerHeight,bodyClass:document.body?.className,inert:document.querySelector('[inert]')?.className,ready:document.readyState,rootChildren:document.getElementById('root')?.childElementCount,stage:document.querySelector('.app-viewport')?.className,text:document.body?.innerText.slice(0,380),buttons:[...document.querySelectorAll('button')].slice(0,12).map(x=>x.getAttribute('aria-label')||x.textContent?.slice(0,40))}));
               window.addEventListener('error',e=>readScreen('error',e.message||e.target?.src||e.target?.href||e.target?.tagName||''),true);
               window.addEventListener('vite:preloadError',e=>readScreen('preload error',String(e.payload?.message||e.payload||'')));
               const originalError=console.error.bind(console);console.error=(...args)=>{readScreen('console error',args.map(a=>String(a?.message||a)).join(' ').slice(0,500));originalError(...args)};
               window.addEventListener('unhandledrejection',e=>readScreen('rejected',String(e.reason?.message||e.reason).slice(0,250)));
-              for(const milliseconds of [1200,5500,12000])setTimeout(()=>readScreen('screen'),milliseconds);
+              for(const milliseconds of [1200,5500,12000,30000,60000])setTimeout(()=>readScreen('screen'),milliseconds);
         """
     fixture = fixture.replace("if(location.protocol==='capacitor:'){", "if(location.protocol==='capacitor:'){" + trace_js.rstrip() + "\n")
     swift += """

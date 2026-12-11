@@ -56,30 +56,49 @@ final class MathariaUITests: XCTestCase {
 
     private func skipOpening() {
         let skip = button("Skip intro")
-        if skip.waitForExistence(timeout: 8), skip.isHittable { skip.tap() }
+        let start = button("Start adventure")
+        let ready = NSPredicate { _, _ in
+            (skip.exists && skip.isHittable) || (start.exists && start.isHittable)
+        }
+        let elapsed = Date()
+        guard XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 75) == .completed else {
+            XCTFail("Neither Skip intro nor Start adventure became available after 75 seconds")
+            return
+        }
+        print("QA_COLD_READY first welcome action after \(Date().timeIntervalSince(elapsed)) seconds")
+        if skip.exists && skip.isHittable { skip.tap() }
     }
 
     func inspectReadinessScreens() {
         launch("/play", orientation: .portrait)
-        print("QA_HIERARCHY welcome-before: \(app.debugDescription.prefix(7000))")
         skipOpening()
-        print("QA_HIERARCHY welcome-after: \(app.debugDescription.prefix(7000))")
         let start = button("Start adventure")
-        if start.exists && start.isHittable {
-            start.tap()
-            _ = app.webViews.buttons["View levels"].firstMatch.waitForExistence(timeout: 8)
-            print("QA_HIERARCHY normal-start: \(app.debugDescription.prefix(7000))")
-        }
-        app.terminate()
-        launch("/island/2", orientation: .portrait)
-        let carousel = button("Next game").waitForExistence(timeout: 8)
-        print("QA_HIERARCHY island: \(app.debugDescription.prefix(8000))")
+        XCTAssertTrue(start.waitForExistence(timeout: 75))
+        tapEnabled(start)
+        let map = button("Explore Island")
+        XCTAssertTrue(map.waitForExistence(timeout: 75), "The first unlocked island did not appear")
+        tapEnabled(map)
+        let next = button("Next game")
+        XCTAssertTrue(next.waitForExistence(timeout: 75))
+        tapEnabled(next)
+        tapEnabled(button("Previous game"))
+        print("QA_HIERARCHY normal-island: \(app.debugDescription.prefix(5000))")
+        let play = app.webViews.buttons.matching(NSPredicate(format: "label ==[c] %@", "Play Level 1")).firstMatch
+        XCTAssertTrue(play.waitForExistence(timeout: 15))
+        tapEnabled(play)
+        let help = button("Tips: how to play")
+        dismissBriefings()
+        XCTAssertTrue(help.waitForExistence(timeout: 75), "Game controls did not appear from the normal launch button")
+        print("QA_HIERARCHY normal-game: \(app.debugDescription.prefix(5000))")
+        tapEnabled(help)
+        tapEnabled(button("Back to mission"))
+        capture("canary-normal-game")
         app.terminate()
         launch("/game/1/7", orientation: .portrait)
+        XCTAssertTrue(help.waitForExistence(timeout: 75), "The post-launch fixture did not enter Prime Pop")
         dismissBriefings()
-        let game = button("Tips: how to play").waitForExistence(timeout: 8)
-        print("QA_HIERARCHY game: \(app.debugDescription.prefix(8000))")
-        XCTAssertTrue(carousel && game, "Canary could not reach an unlocked island or game")
+        tapEnabled(help)
+        tapEnabled(button("Back to mission"))
     }
 
     func testPortraitDefaultWhenLaunchedSideways() {
