@@ -251,7 +251,7 @@ final class MathariaUITests: XCTestCase {
             XCTAssertNotNil(labels.range(of: #"(?<!\d)\#(step)\s*/\s*10\s*safe crossings"#, options: [.regularExpression, .caseInsensitive]),
                             "Missing displayed crossing count for step \(step)")
             let text = labels as NSString
-            let match = try XCTUnwrap(promptPattern.firstMatch(in: prompt, range: NSRange(location: 0, length: text.length)))
+            let match = try XCTUnwrap(promptPattern.firstMatch(in: labels, range: NSRange(location: 0, length: text.length)))
             let amount = try XCTUnwrap(Int(text.substring(with: match.range(at: 1)).replacingOccurrences(of: ",", with: "")))
             let answer = text.substring(with: match.range(at: 2)) == "m" ? amount * 100 : amount / 100
             trigger.tap()
