@@ -184,4 +184,5 @@ jobs:
           ASC_PRIVATE_KEY_P8: ${{ secrets.ASC_PRIVATE_KEY_P8 }}
           LEXCORIA_BUILD: ${{ inputs.verify_build }}
           LEXCORIA_RESOLVE_COMPLIANCE: ${{ inputs.resolve_compliance }}
-        run: node --input-type=module -e "import {verifyInternalInstall} from './variants/lexcoria/scripts/verify-internal-install.mjs'; await verifyInternalInstall(process.env.LEXCORIA_BUILD, {resolveCompliance: process.env.LEXCORIA_RESOLVE_COMPLIANCE === 'true'})"
+        run: |
+          node --input-type=module -e "import {verifyInternalInstall} from './variants/lexcoria/scripts/verify-internal-install.mjs'; await verifyInternalInstall(process.env.LEXCORIA_BUILD, {resolveCompliance: process.env.LEXCORIA_RESOLVE_COMPLIANCE === 'true'})"
