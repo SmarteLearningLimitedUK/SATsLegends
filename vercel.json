@@ -1,8 +1,7 @@
 {
-  "$schema": "https://openapi.vercel.sh/vercel.json",
   "git": {
     "deploymentEnabled": {
-      "codex/readiness-simulator-20261211": false
+      "codex/readiness-simulator-full-20261212": false
     }
   }
 }

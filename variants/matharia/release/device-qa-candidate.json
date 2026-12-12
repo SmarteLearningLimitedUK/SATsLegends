@@ -1,11 +1,11 @@
 {
-  "tag": "matharia-ci-20261211-readiness-rotation",
+  "tag": "matharia-ci-20261212-full-playthrough",
   "asset": "matharia-mac-testflight-candidate.zip",
-  "sha256": "d6c5b16c4d095895659a9dddb54f6bdca953210b6ccf0815dd999a1f1c95eb24",
+  "sha256": "dc54ad8a3d3521e04b22ce071bbcdfe4547b65ac37898d69c1c3745600893a5a",
   "bundleId": "com.smartelearning.satslegends",
   "minimumIOS": "16.4",
   "sourceGitHead": "4369e4cffd58739cfeb17ecf7c3aa6f6803d0453",
   "internalTestingOnly": false,
   "closedBetaOnly": false,
-  "sourceFingerprint": "cfbca341605b6605054323e944a6651357c90ea114718edc840f77909a7a14a1"
+  "driverSha256": "19bae694eb536a6261511364eb29e044a0ad7a1cec6a470aa8649dd56f40c9f1"
 }

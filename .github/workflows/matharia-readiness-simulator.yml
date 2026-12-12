@@ -1,28 +1,30 @@
-name: Matharia readiness simulator QA
+name: Matharia full simulator playthroughs
 on:
   push:
-    branches: ['codex/readiness-simulator-*']
-  workflow_dispatch:
+    branches: ['codex/readiness-simulator-full-20261212']
 permissions:
   contents: read
 jobs:
   simulator:
-    name: Coordinate journey on ${{ matrix.profile }}
+    name: ${{ matrix.profile }} / ${{ matrix.part }}
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 180
     permissions:
       contents: write
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         profile: [iphone-17, ipad-mini]
-
+        part: [0]
     env:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke
-      QA_GAMEPLAY_ACCESS_FIXTURE: 1
-      QA_WARM_WEBKIT: 1
-      QA_COORDINATE_JOURNEY: 1
+      QA_GAMEPLAY_ACCESS_FIXTURE: '1'
+      QA_THROUGH: '1'
+      QA_CASES: 'number_line_ninja-1,share_splitter-2'
+      QA_PART: ${{ matrix.part }}
+      QA_PARTS: '1'
       QA_IOS: latest
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -32,25 +34,29 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Read pinned draft asset
+      - name: Read pinned draft assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag=$(node -p "require('./variants/matharia/release/device-qa-candidate.json').tag")
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern matharia-mac-testflight-candidate.zip --dir "$RUNNER_TEMP/candidate"
-      - name: Run checksum-verified native tests
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern matharia-mac-testflight-candidate.zip --pattern through-driver.js --dir "$RUNNER_TEMP/candidate"
+      - name: Play levels using XCTest
         env:
           CANDIDATE_ZIP: ${{ runner.temp }}/candidate/matharia-mac-testflight-candidate.zip
+          QA_DRIVER: ${{ runner.temp }}/candidate/through-driver.js
         run: node variants/matharia/scripts/run-native-device-tests.mjs
       - name: Retain test evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-${{ matrix.profile }}-journey
+          name: native-${{ matrix.profile }}-${{ matrix.part }}
           path: |
-            qa-artifacts/native-device-qa/**/*.json
-            qa-artifacts/native-device-qa/**/*.log
-            qa-artifacts/native-device-qa/**/screenshots/*.txt
-          retention-days: 14
-          if-no-files-found: warn
+            qa-artifacts/native-device-qa/*/*.json
+            qa-artifacts/native-device-qa/*/*.log
+            qa-artifacts/native-device-qa/*/through/*.json
+            qa-artifacts/native-device-qa/*/through/*.jpg
+            qa-artifacts/native-device-qa/*/screenshots/*
+          retention-days: 7
+          if-no-files-found: error
+

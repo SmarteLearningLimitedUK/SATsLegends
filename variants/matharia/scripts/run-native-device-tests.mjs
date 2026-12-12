@@ -79,6 +79,9 @@ async function main() {
   if (process.platform !== 'darwin') throw Error('Native tests require a Mac with Xcode. No simulated success on Windows.');
   const profile = process.env.QA_DEVICE || 'reference';
   if (!deviceTypes[profile]) throw Error('Unknown device profile.');
+  const through = process.env.QA_THROUGH === '1';
+  const supported = process.env.QA_SUPPORTED === '1';
+  const nativeFile = name => fileURLToPath(new URL('./native-device-tests/' + name, import.meta.url));
   const scope = process.env.QA_SCOPE || 'games';
   if (!['smoke', 'games', 'all-tiers', 'rotation'].includes(scope)) throw Error('Unknown test scope.');
   const manifest = JSON.parse(readFileSync(process.env.QA_CANDIDATE_MANIFEST || 'variants/matharia/release/device-qa-candidate.json', 'utf8'));
@@ -173,9 +176,30 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       fixtureArgs.push('--coordinate-journey');
     }
     run('python3', [prepare, candidateRoot, '--scope', scope, ...fixtureArgs]);
+    if (through) {
+      if (scope !== 'smoke' || !result.gameplayAccessFixture || result.diagnosticOnly || result.coordinateJourney || result.shard) throw Error('Incompatible test flags');
+      const driver = resolve(process.env.QA_DRIVER || '');
+      if (!manifest.driverSha256 || await hash(driver) !== manifest.driverSha256) throw Error('Driver checksum mismatch');
+      result.driverSha256 = manifest.driverSha256;
+      result.supportCondition = supported ? 'No Time Limit and Relaxed Practice' : 'Standard gameplay, isolated unlocked profile';
+      result.scope = 'playthrough';
+      result.limitations[2] = 'Measures sampled question, interaction and result states. Uses a fresh test profile per route.';
+      const catalogue = JSON.parse(readFileSync(nativeFile('catalogue.json'),'utf8'));
+      const name = profile.startsWith('ipad-') ? 'tablet' : 'phone';
+      const all = catalogue.map(game => ({...game, id:[name,game.key,game.practice?'practice':game.boss?'quiz':game.tier].join('-')}));
+      const ids = process.env.QA_CASES?.split(',').filter(Boolean);
+      const shard = Number(process.env.QA_PART || 0), total = Number(process.env.QA_PARTS || 1);
+      if (!Number.isInteger(shard) || !Number.isInteger(total) || shard < 0 || shard >= total) throw Error('Invalid partition');
+      const selected = all.filter((g,i)=>ids?.length ? ids.includes(g.id) || ids.includes(g.id.slice(name.length+1)) : i%total===shard);
+      if (!selected.length || new Set(selected.map(g=>g.id)).size!==selected.length || (ids?.length && ids.length!==selected.length)) throw Error('Empty, unknown or duplicate cases');
+      const list = join(work,'through-cases.json');
+      writeFileSync(list, JSON.stringify(selected));
+      result.cases=selected.map(g=>g.id);
+      run('python3',[nativeFile('prepare-through.py'),candidateRoot,driver,list,...(supported?['--supported']:[])]);
+    }
     const cases = JSON.parse(readFileSync(join(candidateRoot, 'selected-native-cases.json'), 'utf8'));
     if (result.shard && (scope !== 'smoke' || result.diagnosticOnly)) throw Error('Shards apply only to a full native smoke run.');
-    const selectedMethods = smokeShardCases(result.shard, cases);
+    const selectedMethods = smokeShardCases(through ? 'games' : result.shard, cases);
     if (selectedMethods) result.requiredMethods = selectedMethods;
     writeFileSync(join(out, 'selected-cases.json'), JSON.stringify(cases, null, 2));
     result.plannedGameCases = cases.length;
@@ -232,6 +256,13 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         if (!existsSync(ready)) throw Error('Local simulator state readout did not start.');
       }
     }
+    if (through) {
+      const ready = join(work, 'through.ready');
+      coordinateServer = spawn(process.execPath, [nativeFile('through-server.mjs'),join(work,'through-cases.json'),join(out,'through'),ready,profile], {stdio:'inherit'});
+      const deadline=Date.now()+15000;
+      while (!existsSync(ready) && coordinateServer.exitCode===null && Date.now()<deadline) await new Promise(r=>setTimeout(r,100));
+      if (!existsSync(ready)) throw Error('Simulator input server failed to start');
+    }
     const xcresult = join(out, 'DeviceTests.xcresult');
     result.phase = 'native-ui-tests';
     save();
@@ -242,7 +273,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     const methods = result.coordinateJourney ? ['testCoordinateJourney'] : result.diagnosticOnly ? ['testReadinessScreens'] : selectedMethods || [];
     const filter = methods.map(name => `-only-testing:MathariaUITests/MathariaUITests/${name}`);
     // Reserve time for result/trace export and cleanup before the CI job ends.
-    const testTimeout = scope === 'smoke' ? 1500000 : scope === 'rotation' ? 900000 : 6300000;
+    const testTimeout = through ? 150 * 60000 : scope === 'smoke' ? 1500000 : scope === 'rotation' ? 900000 : 6300000;
     const execution = run('xcodebuild', [...common, ...filter, '-resultBundlePath', xcresult, '-parallel-testing-enabled', 'NO',
       '-maximum-concurrent-test-simulator-destinations', '1', 'test-without-building'], {log: 'tests.log', allowed: true, timeout: testTimeout});
     result.testExitCode = execution.status;
@@ -265,10 +296,14 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     const complete = methods.length
       ? result.tests?.totalTestCount === methods.length && result.tests?.passedTests === methods.length && result.tests?.failedTests === 0 && result.tests?.skippedTests === 0
       : completeTestEvidence(result.tests, cases.length, scope);
-    result.status = execution.status === 0 && complete ? 'passed' : 'failed';
+    if (through) result.completedCases = cases.filter(c => {
+      const file=join(out,'through',c.id+'.json');
+      return existsSync(file) && JSON.parse(readFileSync(file,'utf8')).completed;
+    }).length;
+    result.status = execution.status === 0 && complete && (!through || result.completedCases === cases.length) ? 'passed' : 'failed';
     result.nativeShardChecksPassed = Boolean(result.shard) && result.status === 'passed';
     result.nativeCoordinateJourneyPassed = result.coordinateJourney && result.status === 'passed';
-    result.nativeUIFlowChecksPassed = !result.shard && !result.coordinateJourney && !result.diagnosticOnly && result.status === 'passed';
+    result.nativeUIFlowChecksPassed = !through && !result.shard && !result.coordinateJourney && !result.diagnosticOnly && result.status === 'passed';
     if (result.status !== 'passed') throw Error('Native XCTest checks failed or required test evidence is incomplete; inspect xcresult and screenshots.');
   } catch (error) {
     if (result.status !== 'unavailable') result.status = 'failed';
