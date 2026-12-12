@@ -146,7 +146,7 @@
     if (location.pathname !== game.route) throw new Error('Expected ' + game.route + ', got ' + location.pathname)
     while ((!document.querySelector('.screen-gameplay[data-active-game]') ||
             (innerWidth > innerHeight) !== (game.orientation === 'landscape') ||
-            document.querySelector('[data-gameplay-orientation-gate]')) && Date.now()<until) {
+            document.querySelector('[data-gameplay-orientation-gate]')?.getClientRects().length) && Date.now()<until) {
       await new Promise(resolve=>setTimeout(resolve,200))
     }
     await window.mathariaRun(game)
