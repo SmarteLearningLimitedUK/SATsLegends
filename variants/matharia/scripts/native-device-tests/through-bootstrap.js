@@ -116,6 +116,9 @@
         pointer('pointerup', endX, endY)
         const endedTouch = touch(release, id, 'touchend', endX, endY)
         if (drag || !began || !endedTouch || !release.isConnected) return
+        // Scripted pointer events do not perform WebKit's default field focus.
+        // Multi-field number pads choose their destination in the focus listener.
+        if (release.matches('input,textarea,select')) release.focus()
         if (selectLabel !== undefined) {
           const select = target.closest('select')
           const option = select && Array.from(select.options).find(o => o.label === selectLabel && !o.matches(':disabled'))
@@ -141,6 +144,11 @@
       await new Promise(resolve => setTimeout(resolve, 80))
     }
     if (location.pathname !== game.route) throw new Error('Expected ' + game.route + ', got ' + location.pathname)
+    while ((!document.querySelector('.screen-gameplay[data-active-game]') ||
+            (innerWidth > innerHeight) !== (game.orientation === 'landscape') ||
+            document.querySelector('[data-gameplay-orientation-gate]')) && Date.now()<until) {
+      await new Promise(resolve=>setTimeout(resolve,200))
+    }
     await window.mathariaRun(game)
     if (!ended) throw new Error('Playthrough returned without an end event')
   } catch (error) {

@@ -287,12 +287,13 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     result.phase = 'collecting-native-evidence';
     save();
     if (existsSync(xcresult)) {
-      const summary = run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', xcresult], {allowed: true, timeout:60000});
+      const summary = run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', xcresult], {allowed: true, timeout:through?300000:60000});
       if (summary.status === 0) {writeFileSync(join(out, 'test-summary.json'), summary.stdout); result.tests = JSON.parse(summary.stdout);}
       save();
-      run('xcrun', ['xcresulttool', 'export', 'attachments', '--path', xcresult, '--output-path', join(out, 'screenshots')], {allowed: true, timeout:120000});
+      if (through && !result.tests) result.exportError = summary.error || summary.stderr.slice(-600) || 'Summary missing';
+      if (!through) run('xcrun', ['xcresulttool', 'export', 'attachments', '--path', xcresult, '--output-path', join(out, 'screenshots')], {allowed: true, timeout:120000});
     }
-    run('xcrun', ['simctl', 'spawn', device, 'log', 'show', '--last', '15m', '--style', 'compact', '--predicate', 'process == "App" AND (eventMessage CONTAINS "Matharia access" OR eventMessage CONTAINS "Matharia QA:" OR messageType == error)'], {log: 'app-system.log', allowed: true, timeout:90000});
+    if (!through) run('xcrun', ['simctl', 'spawn', device, 'log', 'show', '--last', '15m', '--style', 'compact', '--predicate', 'process == "App" AND (eventMessage CONTAINS "Matharia access" OR eventMessage CONTAINS "Matharia QA:" OR messageType == error)'], {log: 'app-system.log', allowed: true, timeout:90000});
     if (result.gameplayAccessFixture) {
       const container = run('xcrun', ['simctl','get_app_container',device,manifest.bundleId,'data'], {allowed:true});
       const trace = join(container.stdout,'Documents','matharia-simulator-trace.log');

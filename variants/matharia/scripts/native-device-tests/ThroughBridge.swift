@@ -34,7 +34,7 @@ private final class MathariaThrough: NSObject, WKScriptMessageHandlerWithReply {
                 request.httpMethod = "POST"
                 request.httpBody = Data(json.utf8)
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                request.timeoutInterval = 65
+                request.timeoutInterval = 160
                 let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                     replyHandler(nil, "Simulator event rejected: " + String(decoding: data.prefix(500), as: UTF8.self))

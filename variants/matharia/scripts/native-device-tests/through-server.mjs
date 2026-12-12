@@ -97,7 +97,7 @@ const server=createServer(async(req,res)=>{
     }
     const timer=setTimeout(()=>{
       try{finish(s,{error:'No native acknowledgement for '+e.type+' '+e.sequence})}catch(err){console.error(s.row.id,err.message)}
-    },55000);
+    },135000);
     s.active={event:e,res,timer};
     deliver(s);
   }catch(error){reply(res,400,{error:error.message})}

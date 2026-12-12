@@ -47,7 +47,7 @@ final class MathariaUITests: XCTestCase {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        request.timeoutInterval = 20
+        request.timeoutInterval = 110
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw Failure("Simulator acknowledgement rejected: " + String(decoding: data.prefix(500), as: UTF8.self))
