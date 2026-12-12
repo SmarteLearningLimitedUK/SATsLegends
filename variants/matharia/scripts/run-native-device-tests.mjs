@@ -211,6 +211,15 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       '-destination', `platform=iOS Simulator,id=${device}`, '-derivedDataPath', derived,
       'CODE_SIGNING_ALLOWED=YES', 'CODE_SIGNING_REQUIRED=YES', 'CODE_SIGN_IDENTITY=-',
       'CODE_SIGN_STYLE=Manual', 'DEVELOPMENT_TEAM='];
+    if (through) {
+      result.phase = 'starting-simulator-input';
+      save();
+      const ready = join(work, 'through.ready');
+      coordinateServer = spawn(process.execPath, [nativeFile('through-server.mjs'),join(work,'through-cases.json'),join(out,'through'),ready,profile], {stdio:'inherit'});
+      const deadline=Date.now()+120000;
+      while (!existsSync(ready) && coordinateServer.exitCode===null && Date.now()<deadline) await new Promise(r=>setTimeout(r,100));
+      if (!existsSync(ready)) throw Error('Simulator input server failed to start, exit=' + coordinateServer.exitCode + ', signal=' + coordinateServer.signalCode);
+    }
     result.phase = 'native-compilation';
     save();
     run('xcodebuild', [...common, 'build-for-testing'], {log: 'build.log', ...(scope === 'smoke' ? {timeout: 600000} : {})});
@@ -223,7 +232,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     result.phase = 'simulator-boot';
     save();
     run('xcrun', ['simctl', 'boot', device]);
-    run('xcrun', ['simctl', 'bootstatus', device, '-b'], {timeout: 300000});
+    run('xcrun', ['simctl', 'bootstatus', device, '-b'], {timeout: through ? 600000 : 300000});
     if (result.gameplayAccessFixture && (result.coordinateJourney || process.env.QA_WARM_WEBKIT === '1')) {
       result.phase = 'cold-native-webview';
       save();
@@ -256,13 +265,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         if (!existsSync(ready)) throw Error('Local simulator state readout did not start.');
       }
     }
-    if (through) {
-      const ready = join(work, 'through.ready');
-      coordinateServer = spawn(process.execPath, [nativeFile('through-server.mjs'),join(work,'through-cases.json'),join(out,'through'),ready,profile], {stdio:'inherit'});
-      const deadline=Date.now()+15000;
-      while (!existsSync(ready) && coordinateServer.exitCode===null && Date.now()<deadline) await new Promise(r=>setTimeout(r,100));
-      if (!existsSync(ready)) throw Error('Simulator input server failed to start');
-    }
+    if (through && coordinateServer.exitCode!==null) throw Error('Input server terminated while booting');
     const xcresult = join(out, 'DeviceTests.xcresult');
     result.phase = 'native-ui-tests';
     save();
