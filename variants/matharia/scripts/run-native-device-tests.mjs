@@ -81,6 +81,8 @@ async function main() {
   if (!deviceTypes[profile]) throw Error('Unknown device profile.');
   const through = process.env.QA_THROUGH === '1';
   const inApp = process.env.QA_IN_APP === '1';
+  const direct = process.env.QA_DIRECT === '1';
+  if (direct && (!through || !inApp)) throw Error('Simulator app snapshots require --in-app and QA_THROUGH');
   const supported = process.env.QA_SUPPORTED === '1';
   const nativeFile = name => fileURLToPath(new URL('./native-device-tests/' + name, import.meta.url));
   const scope = process.env.QA_SCOPE || 'games';
@@ -183,9 +185,10 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       if (!manifest.driverSha256 || await hash(driver) !== manifest.driverSha256) throw Error('Driver checksum mismatch');
       result.driverSha256 = manifest.driverSha256;
       result.supportCondition = supported ? 'No Time Limit and Relaxed Practice' : 'Standard gameplay, isolated unlocked profile';
-      result.scope = 'playthrough';
+      result.scope = direct?'simctl-playthrough':'playthrough';
       result.input = inApp?'simulator-dom':'xcuitest';
-      if (inApp) result.limitations.push('Input events dispatched in the native simulator WebView. XCTest captures the screen and verifies completion. No OS gesture certification.');
+      if (direct) result.limitations.push('Native Simulator app snapshots with in-app scripted events. No XCTest or system gesture verification.');
+      else if (inApp) result.limitations.push('Input events dispatched in the native simulator WebView. XCTest captures the screen and verifies completion. No OS gesture certification.');
       result.limitations[2] = 'Measures sampled question, interaction and result states. Uses a fresh test profile per route.';
       const catalogue = JSON.parse(readFileSync(nativeFile('catalogue.json'),'utf8'));
       const name = profile.startsWith('ipad-') ? 'tablet' : 'phone';
@@ -199,10 +202,11 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       writeFileSync(list, JSON.stringify(selected));
       result.cases=selected.map(g=>g.id);
       run('python3',[nativeFile('prepare-through.py'),candidateRoot,driver,list,...(inApp?['--in-app']:[]),...(supported?['--supported']:[])]);
+      if (direct) run('python3',[nativeFile('prepare-direct.py'),candidateRoot]);
     }
     const cases = JSON.parse(readFileSync(join(candidateRoot, 'selected-native-cases.json'), 'utf8'));
     if (result.shard && (scope !== 'smoke' || result.diagnosticOnly)) throw Error('Shards apply only to a full native smoke run.');
-    const selectedMethods = smokeShardCases(through ? 'games' : result.shard, cases);
+    const selectedMethods = direct?null:smokeShardCases(through ? 'games' : result.shard, cases);
     if (selectedMethods) result.requiredMethods = selectedMethods;
     writeFileSync(join(out, 'selected-cases.json'), JSON.stringify(cases, null, 2));
     result.plannedGameCases = cases.length;
@@ -214,7 +218,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       '-destination', `platform=iOS Simulator,id=${device}`, '-derivedDataPath', derived,
       'CODE_SIGNING_ALLOWED=YES', 'CODE_SIGNING_REQUIRED=YES', 'CODE_SIGN_IDENTITY=-',
       'CODE_SIGN_STYLE=Manual', 'DEVELOPMENT_TEAM='];
-    if (through) {
+    if (through && !direct) {
       result.phase = 'starting-simulator-input';
       save();
       const ready = join(work, 'through.ready');
@@ -236,6 +240,11 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     save();
     run('xcrun', ['simctl', 'boot', device]);
     run('xcrun', ['simctl', 'bootstatus', device, '-b'], {timeout: through ? 600000 : 300000});
+    if (direct) {
+      const {playInstalled}=await import('./native-device-tests/through-direct.mjs');
+      await playInstalled({run,app,device,out,manifest,cases,result,save});
+      return;
+    }
     if (result.gameplayAccessFixture && (result.coordinateJourney || process.env.QA_WARM_WEBKIT === '1')) {
       result.phase = 'cold-native-webview';
       save();
