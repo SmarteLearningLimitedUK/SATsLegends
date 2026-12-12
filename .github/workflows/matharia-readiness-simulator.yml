@@ -15,14 +15,15 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        profile: [ipad-mini]
+        profile: [iphone-17, ipad-mini]
         part: [0]
     env:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke
       QA_GAMEPLAY_ACCESS_FIXTURE: '1'
       QA_THROUGH: '1'
-      QA_CASES: 'number_line_ninja-1,share_splitter-2'
+      QA_IN_APP: '1'
+      QA_CASES: 'rounding_rocket-3,calendar_quest-4,rune_relations-3'
       QA_PART: ${{ matrix.part }}
       QA_PARTS: '1'
       QA_IOS: latest

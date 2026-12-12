@@ -80,6 +80,7 @@ async function main() {
   const profile = process.env.QA_DEVICE || 'reference';
   if (!deviceTypes[profile]) throw Error('Unknown device profile.');
   const through = process.env.QA_THROUGH === '1';
+  const inApp = process.env.QA_IN_APP === '1';
   const supported = process.env.QA_SUPPORTED === '1';
   const nativeFile = name => fileURLToPath(new URL('./native-device-tests/' + name, import.meta.url));
   const scope = process.env.QA_SCOPE || 'games';
@@ -183,6 +184,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       result.driverSha256 = manifest.driverSha256;
       result.supportCondition = supported ? 'No Time Limit and Relaxed Practice' : 'Standard gameplay, isolated unlocked profile';
       result.scope = 'playthrough';
+      result.input = inApp?'simulator-dom':'xcuitest';
+      if (inApp) result.limitations.push('Input events dispatched in the native simulator WebView. XCTest captures the screen and verifies completion. No OS gesture certification.');
       result.limitations[2] = 'Measures sampled question, interaction and result states. Uses a fresh test profile per route.';
       const catalogue = JSON.parse(readFileSync(nativeFile('catalogue.json'),'utf8'));
       const name = profile.startsWith('ipad-') ? 'tablet' : 'phone';
@@ -195,7 +198,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       const list = join(work,'through-cases.json');
       writeFileSync(list, JSON.stringify(selected));
       result.cases=selected.map(g=>g.id);
-      run('python3',[nativeFile('prepare-through.py'),candidateRoot,driver,list,...(supported?['--supported']:[])]);
+      run('python3',[nativeFile('prepare-through.py'),candidateRoot,driver,list,...(inApp?['--in-app']:[]),...(supported?['--supported']:[])]);
     }
     const cases = JSON.parse(readFileSync(join(candidateRoot, 'selected-native-cases.json'), 'utf8'));
     if (result.shard && (scope !== 'smoke' || result.diagnosticOnly)) throw Error('Shards apply only to a full native smoke run.');
@@ -215,7 +218,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       result.phase = 'starting-simulator-input';
       save();
       const ready = join(work, 'through.ready');
-      coordinateServer = spawn(process.execPath, [nativeFile('through-server.mjs'),join(work,'through-cases.json'),join(out,'through'),ready,profile], {stdio:'inherit'});
+      coordinateServer = spawn(process.execPath, [nativeFile('through-server.mjs'),join(work,'through-cases.json'),join(out,'through'),ready,profile,result.input], {stdio:'inherit'});
       const deadline=Date.now()+120000;
       while (!existsSync(ready) && coordinateServer.exitCode===null && Date.now()<deadline) await new Promise(r=>setTimeout(r,100));
       if (!existsSync(ready)) throw Error('Simulator input server failed to start, exit=' + coordinateServer.exitCode + ', signal=' + coordinateServer.signalCode);

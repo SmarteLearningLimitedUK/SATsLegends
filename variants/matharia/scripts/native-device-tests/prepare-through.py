@@ -46,6 +46,8 @@ def prepare(args):
     cases = json.loads(args.cases.read_text(encoding='utf-8-sig'))
     source = (templates / 'ThroughUITests.swift').read_text(encoding='utf-8')
     source = replace_once(source, '// GENERATED_GAME_TESTS', '\n'.join(methods(cases)))
+    if args.in_app:
+        source = replace_once(source, 'private let useInAppInput = false', 'private let useInAppInput = true')
     swift = scene.read_text(encoding='utf-8')
     # Isolate synthetic profiles between routes in this temporary debug simulator.
     profile = "if(!localStorage.getItem('matharia-ios-player-v1'))"
@@ -64,7 +66,8 @@ def prepare(args):
     tests.write_text(source, encoding='utf-8')
     scene.write_text(swift, encoding='utf-8')
     (root / 'selected-native-cases.json').write_text(json.dumps(cases, indent=2), encoding='utf-8')
-    print(f'Prepared {len(cases)} native playthroughs. Learning Support enabled: {args.supported}')
+    input_mode = 'simulator-dom' if args.in_app else 'XCTest'
+    print(f'Prepared {len(cases)} simulator playthroughs. Input: {input_mode}. Learning Support enabled: {args.supported}')
 
 
 if __name__ == '__main__':
@@ -73,4 +76,5 @@ if __name__ == '__main__':
     parser.add_argument('bundle', type=Path)
     parser.add_argument('cases', type=Path)
     parser.add_argument('--supported', action='store_true', help='Use No Time Limit and Relaxed Practice on the simulator profile.')
+    parser.add_argument('--in-app', action='store_true', help='Dispatch DOM gestures for layout QA while XCTest captures the simulator.')
     prepare(parser.parse_args())

@@ -1,11 +1,14 @@
 // Appended to the local driver bundle and injected into the simulator's main WKWebView.
 ;(async function playInSimulator(game) {
   const native = window.webkit.messageHandlers.mathariaThrough
+  const domInput = window.__mathariaDOMInput === true
+  let gestures = 0
   let sequence = 0
   let ended = false
   async function send(event) {
     if (ended) throw new Error('Playthrough has already ended')
-    await native.postMessage(JSON.stringify({ ...event, id: game.id, sequence: ++sequence }))
+    const input = domInput ? { input: 'simulator-dom', gestures } : {}
+    await native.postMessage(JSON.stringify({ ...event, ...input, id: game.id, sequence: ++sequence }))
     if (event.type === 'end') ended = true
   }
   // Normalise against the real WKWebView at the moment of interaction, after rotation.
@@ -21,9 +24,119 @@
     return send({ type: 'drag', ...point(x1, y1), x2: end.x, y2: end.y, seconds })
   }
   window.mathariaSelect = async (x, y, label) => send({ type: 'select', ...point(x, y), label })
+  if (domInput) {
+    // Layout-only fallback. Events remain untrusted. No solver state, React
+    // handlers, timers, visibility or game progress are changed by this adapter.
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+    const options = { bubbles: true, cancelable: true, composed: true }
+    function hit(x, y) {
+      point(x, y)
+      const el = document.elementFromPoint(x, y)
+      if (!el || el.closest(':disabled,[inert],[aria-disabled=true]')) {
+        throw new Error('No enabled target at ' + x + ', ' + y)
+      }
+      return el
+    }
+    function touch(target, id, type, x, y) {
+      const finger = { identifier: id, target, clientX: x, clientY: y, pageX: x + scrollX, pageY: y + scrollY }
+      const list = item => ({
+        touches: type === 'touchend' ? [] : [item],
+        targetTouches: type === 'touchend' ? [] : [item],
+        changedTouches: [item],
+      })
+      let event
+      try {
+        event = new TouchEvent(type, { ...options, ...list(new Touch(finger)) })
+      } catch {
+        // Some WebKit builds expose touch listeners without public constructors.
+        event = Object.assign(new Event(type, options), list(finger))
+      }
+      return target.dispatchEvent(event)
+    }
+    function captureFor(target, id) {
+      // Synthetic pointers have no OS capture record. Model only this pointer
+      // on the hit path for the gesture and restore the original descriptors.
+      let owner = target
+      const undo = []
+      const funcs = {
+        setPointerCapture() { owner = this },
+        hasPointerCapture() { return owner === this },
+        releasePointerCapture() { if (owner === this) owner = null },
+      }
+      for (let el = target; el; el = el.parentElement) {
+        for (const [name, fn] of Object.entries(funcs)) {
+          const original = el[name]
+          const descriptor = Object.getOwnPropertyDescriptor(el, name)
+          Object.defineProperty(el, name, { configurable: true, value(pointerId) {
+            return (pointerId === id ? fn : original).call(this, pointerId)
+          } })
+          undo.push(() => {
+            if (descriptor) Object.defineProperty(el, name, descriptor)
+            else delete el[name]
+          })
+        }
+      }
+      return {
+        current: () => owner?.isConnected ? owner : null,
+        restore: () => undo.forEach(restore => restore()),
+      }
+    }
+    async function gesture(x, y, endX = x, endY = y, seconds = 0.3, selectLabel) {
+      const target = hit(x, y)
+      point(endX, endY)
+      const id = 1000000 + ++gestures
+      const capture = captureFor(target, id)
+      const drag = x !== endX || y !== endY
+      function pointer(type, clientX, clientY) {
+        const release = type === 'pointerup' || type === 'click'
+        const el = capture.current() || hit(clientX, clientY)
+        el.dispatchEvent(new PointerEvent(type, {
+          ...options, pointerType: 'touch', pointerId: id, isPrimary: true, clientX, clientY,
+          button: type === 'pointermove' ? -1 : 0, buttons: release ? 0 : 1, detail: type === 'click' ? 1 : 0,
+        }))
+      }
+      try {
+        const began = touch(target, id, 'touchstart', x, y)
+        pointer('pointerdown', x, y)
+        await wait(32)
+        if (drag) {
+          const start = performance.now()
+          const duration = Math.max(16, seconds * 1000)
+          let progress = 0
+          while (progress < 1) {
+            await wait(16)
+            progress = Math.min(1, (performance.now() - start) / duration)
+            const px = x + (endX - x) * progress, py = y + (endY - y) * progress
+            pointer('pointermove', px, py)
+            touch(target, id, 'touchmove', px, py)
+          }
+        }
+        const release = capture.current() || document.elementFromPoint(endX, endY)
+        if (!release) throw new Error('No pointer release target')
+        pointer('pointerup', endX, endY)
+        const endedTouch = touch(release, id, 'touchend', endX, endY)
+        if (drag || !began || !endedTouch || !release.isConnected) return
+        if (selectLabel !== undefined) {
+          const select = target.closest('select')
+          const option = select && Array.from(select.options).find(o => o.label === selectLabel && !o.matches(':disabled'))
+          if (!option) throw new Error('No selectable option ' + selectLabel + ' at ' + x + ', ' + y)
+          select.selectedIndex = option.index
+          select.dispatchEvent(new Event('input', options))
+          select.dispatchEvent(new Event('change', options))
+        } else if (!release.closest(':disabled,[inert],[aria-disabled=true]')) {
+          pointer('click', x, y)
+        }
+      } finally {
+        capture.restore()
+      }
+    }
+    window.mathariaTouch = (x, y) => gesture(x, y)
+    window.mathariaDrag = (x, y, endX, endY, seconds) => gesture(x, y, endX, endY, seconds)
+    window.mathariaSelect = (x, y, label) => gesture(x, y, x, y, 0, label)
+  }
   window.mathariaRecord = send
   try {
-    const until = Date.now() + 45000
+    const until = Date.now() + 130000
     while (location.pathname !== game.route && Date.now() < until) {
       await new Promise(resolve => setTimeout(resolve, 80))
     }

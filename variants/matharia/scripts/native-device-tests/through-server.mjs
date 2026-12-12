@@ -3,14 +3,14 @@
 import {createServer} from 'node:http';
 import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {join} from 'node:path';
-const [list, out, ready, device] = process.argv.slice(2);
+const [list, out, ready, device, input='xcuitest'] = process.argv.slice(2);
 const games = JSON.parse(readFileSync(list, 'utf8'));
 mkdirSync(out, {recursive:true});
 const sessions = new Map();
 for (const game of games) {
   const {id,key,title,island,route,practice,boss}=game;
   if(!/^(phone|tablet)-[a-z0-9_]+-(practice|[1-5]|quiz)$/.test(id)||sessions.has(id))throw Error('Invalid case ID');
-  const row={id,key,title,route,device,name:id.split('-')[0],engine:'simulator',group:['','forest','forest','glacier','glacier','operations','ratio','ratio','ratio'][island],
+  const row={id,input,key,title,route,device,name:id.split('-')[0],engine:'simulator',group:['','forest','forest','glacier','glacier','operations','ratio','ratio','ratio'][island],
     tier:practice?'practice':boss?'quiz':game.tier,completed:false,questions:0,taps:0,gestures:0,frames:[],flags:0,errors:[],outcome:'incomplete'};
   sessions.set(id,{row,game,seq:0,save:()=>writeFileSync(join(out,id+'.json'),JSON.stringify(row))});
 }
@@ -41,7 +41,8 @@ function finish(s,msg){
       s.ended=true;
       const last=r.frames.at(-1);
       Object.assign(r,{taps:e.taps||0,outcome:e.outcome,error:e.error,result:e.result,live:e.live,viewport:e.viewport,last:e.last,stack:e.stack});
-      r.completed=!!(e.completed&&e.route===r.route&&r.taps>0&&r.gestures>0&&r.questions===e.questions&&
+      if(input==='simulator-dom' && Number.isInteger(e.gestures))r.gestures=e.gestures;
+      r.completed=!!(e.completed&&e.route===r.route&&r.taps>0&&(input==='simulator-dom'?e.input===input&&r.gestures>0:r.gestures>0)&&r.questions===e.questions&&
         r.frames.length===e.frames&&r.questions>0&&last?.phase==='result'&&last.shot&&last.glyphs>0&&
         r.frames.some(f=>f.phase==='question'&&f.shot&&f.glyphs>0)&&r.result?.trim()&&!r.errors.length&&
         (s.game.boss?r.questions===30&&e.outcome==='review':e.outcome==='victory'));

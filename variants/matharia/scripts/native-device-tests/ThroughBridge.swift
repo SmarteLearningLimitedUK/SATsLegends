@@ -14,7 +14,9 @@ private final class MathariaThrough: NSObject, WKScriptMessageHandlerWithReply {
         }
         let controller = webView.configuration.userContentController
         controller.addScriptMessageHandler(MathariaThrough(), contentWorld: .page, name: "mathariaThrough")
-        let script = "if(location.protocol==='capacitor:'){window.__mathariaGame=" + game + ";\n" + driver + "\n}"
+        let dom = ProcessInfo.processInfo.environment["MATHARIA_IN_APP_QA"] == "1"
+        let script = "if(location.protocol==='capacitor:'){window.__mathariaGame=" + game
+            + ";\nwindow.__mathariaDOMInput=\(dom);\n" + driver + "\n}"
         controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     }
 

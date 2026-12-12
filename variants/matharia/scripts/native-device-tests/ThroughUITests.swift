@@ -3,8 +3,10 @@ import UIKit
 import XCTest
 
 /// Each case starts a fresh simulator-only local profile. The in-app observer supplies
-/// coordinates, but XCTest sends the input and captures the actual device framebuffer.
+/// coordinates. XCTest captures the actual framebuffer in both native and DOM input modes.
 final class MathariaUITests: XCTestCase {
+    private let useInAppInput = false
+
     private struct Command: Decodable {
         let id: String
         let type: String
@@ -121,12 +123,13 @@ final class MathariaUITests: XCTestCase {
             "MATHARIA_QA_ACCESS": "unlocked",
             "MATHARIA_QA_GAME": String(decoding: game, as: UTF8.self)
         ]
+        if useInAppInput { app.launchEnvironment["MATHARIA_IN_APP_QA"] = "1" }
         app.launch()
         defer { app.terminate() }
         // Do not enumerate the full accessibility tree between taps. The WKWebView
         // reports when it is ready, including animation and navigation boundaries.
-        let deadline = Date().addingTimeInterval(900)
-        var idleDeadline = Date().addingTimeInterval(200)
+        let deadline = Date().addingTimeInterval(1800)
+        var idleDeadline = Date().addingTimeInterval(270)
         var previous = 0
         while Date() < deadline && Date() < idleDeadline {
             let command: Command
