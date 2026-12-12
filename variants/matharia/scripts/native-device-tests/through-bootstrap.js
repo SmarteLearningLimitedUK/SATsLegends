@@ -144,10 +144,20 @@
       await new Promise(resolve => setTimeout(resolve, 80))
     }
     if (location.pathname !== game.route) throw new Error('Expected ' + game.route + ', got ' + location.pathname)
-    while ((!document.querySelector('.screen-gameplay[data-active-game]') ||
-            (innerWidth > innerHeight) !== (game.orientation === 'landscape') ||
-            document.querySelector('[data-gameplay-orientation-gate]')?.getClientRects().length) && Date.now()<until) {
-      await new Promise(resolve=>setTimeout(resolve,200))
+    // UIKit can briefly report a square viewport and an offscreen dialog
+    // before WKWebView finishes applying landscape safe-area insets.
+    let stable = 0, previous = ''
+    while (Date.now() < until && stable < 4) {
+      const dialog = document.querySelector('[role="dialog"] [data-dialog-primary]')
+      const bounds = dialog?.getBoundingClientRect()
+      const size = [innerWidth, innerHeight, bounds?.x, bounds?.y].join('/')
+      const ready = document.querySelector('.screen-gameplay[data-active-game]') &&
+        (innerWidth > innerHeight) === (game.orientation === 'landscape') &&
+        !document.querySelector('[data-gameplay-orientation-gate]')?.getClientRects().length &&
+        (!bounds || bounds.width===0 || (bounds.top>=0 && bounds.bottom<=innerHeight && bounds.right<=innerWidth && bounds.left>=0))
+      stable = ready && previous === size ? stable + 1 : 0
+      previous = size
+      await new Promise(resolve=>setTimeout(resolve,180))
     }
     await window.mathariaRun(game)
     if (!ended) throw new Error('Playthrough returned without an end event')
