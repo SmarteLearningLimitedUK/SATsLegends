@@ -19,7 +19,19 @@ jobs:
           - part: 0
             profile: ipad-mini
             supported: '0'
-            ids: 'calendar_quest-4,rune_relations-3,number_line_ninja-1,share_splitter-2,change_counter-practice'
+            ids: 'place_value_panic-practice,prime_pop-practice,rounding_rocket-practice,place_value_panic-1,prime_pop-1,rounding_rocket-1,place_value_panic-2,prime_pop-2,rounding_rocket-2,place_value_panic-3,prime_pop-3,place_value_panic-4,prime_pop-4,rounding_rocket-4,place_value_panic-5,prime_pop-5,rounding_rocket-5,acropolis_clearout-practice,acropolis_clearout-1,acropolis_clearout-2,acropolis_clearout-3,acropolis_clearout-4,acropolis_clearout-5,match3_equivalence-practice'
+          - part: 1
+            profile: ipad-mini
+            supported: '0'
+            ids: 'percent_power-practice,match3_equivalence-1,match3_equivalence-2,match3_equivalence-3,match3_equivalence-4,match3_equivalence-5,percent_power-1,percent_power-2,percent_power-3,percent_power-4,percent_power-5,polygon_palace-practice,conversion_canyon-practice,polygon_palace-1,polygon_palace-2,polygon_palace-3,polygon_palace-4,polygon_palace-5,conversion_canyon-1,conversion_canyon-2,conversion_canyon-3,conversion_canyon-4,conversion_canyon-5,mean_machine-practice'
+          - part: 2
+            profile: ipad-mini
+            supported: '0'
+            ids: 'mean_machine-1,mean_machine-2,mean_machine-3,mean_machine-4,mean_machine-5,factor_frenzy-practice,factor_frenzy-1,factor_frenzy-2,factor_frenzy-3,factor_frenzy-4,factor_frenzy-5,multiplication_mine-practice,order_ops_arena-practice,formula_forge-practice,multiplication_mine-1,multiplication_mine-2,multiplication_mine-3,multiplication_mine-4,multiplication_mine-5,order_ops_arena-1,order_ops_arena-2,order_ops_arena-3,order_ops_arena-4,order_ops_arena-5'
+          - part: 3
+            profile: ipad-mini
+            supported: '0'
+            ids: 'formula_forge-1,formula_forge-2,formula_forge-3,formula_forge-4,formula_forge-5,divide_conquer-practice,divide_conquer-1,divide_conquer-2,divide_conquer-3,divide_conquer-4,divide_conquer-5,time_keeper_cove-1,problem_pyramid-1,time_keeper_cove-practice,time_keeper_cove-2,time_keeper_cove-3,time_keeper_cove-4,time_keeper_cove-5,problem_pyramid-practice,problem_pyramid-2,problem_pyramid-3,problem_pyramid-4,problem_pyramid-5,crystal_core-quiz'
     env:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke
@@ -30,7 +42,7 @@ jobs:
       QA_CASES: ${{ matrix.ids }}
       QA_SUPPORTED: ${{ matrix.supported }}
       QA_PART: ${{ matrix.part }}
-      QA_PARTS: '1'
+      QA_PARTS: '4'
       QA_IOS: latest
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
