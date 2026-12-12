@@ -39,7 +39,7 @@ export function collectEvent(row,e,game,file,output){
   if(!row.completed&&!row.error)row.error='Incomplete simulator evidence';
 }
 
-export async function playInstalled({run,app,device,out,manifest,cases,result,save}){
+export async function playInstalled({run,app,device,out,manifest,cases,result,save,common}){
   if(process.platform!=='darwin'||!result.simulatorAdHocSignatureVerified||!result.simulatorUDID||result.simulatorUDID!==device)throw Error('No signed Simulator app');
   const bundleId=manifest.bundleId;
   const output=join(out,'through');
@@ -49,11 +49,24 @@ export async function playInstalled({run,app,device,out,manifest,cases,result,sa
   result.completedCases=0;
   save();
   run('xcrun',['simctl','install',device,app],{timeout:240000});
-  const sandbox=run('xcrun',['simctl','get_app_container',device,bundleId,'data']).stdout;
+  let sandbox=run('xcrun',['simctl','get_app_container',device,bundleId,'data']).stdout;
   if(!sandbox||!sandbox.includes(device))throw Error('Unexpected simulator data container');
-  const dir=join(sandbox,'Documents','through');
+  let dir=join(sandbox,'Documents','through');
   const deadline=Date.now()+146*60000;
-  for(const game of cases){
+  const tablet=result.profile.startsWith('ipad');
+  const order=[...cases].sort((a,b)=>b.orientation.localeCompare(a.orientation));
+  for (const game of order){
+    if(tablet && game.orientation==='landscape' && !result.turnTest){
+      run('xcrun',['simctl','terminate',device,bundleId],{allowed:true,timeout:30000});
+      const turn=run('xcodebuild',[...common,'-only-testing:MathariaUITests/MathariaUITests/testTurnTablet',
+        '-parallel-testing-enabled','NO','test-without-building'],{log:'turn.log',timeout:540000,allowed:true});
+      result.turnTest={status:turn.status,error:turn.error};
+      sandbox=run('xcrun',['simctl','get_app_container',device,bundleId,'data']).stdout;
+      if(!sandbox.includes(device))throw Error('Lost simulator container after device turn');
+      dir=join(sandbox,'Documents','through');
+      save();
+      run('xcrun',['simctl','io',device,'screenshot',join(output,'tablet-after-turn.png')],{timeout:20000,allowed:true});
+    }
     if(Date.now()>deadline)break;
     const {id,key,route,title}=game;
     if(!/^(phone|tablet)-[a-z0-9_]+-(practice|[1-5]|quiz)$/.test(id))throw Error('Invalid simulator case');

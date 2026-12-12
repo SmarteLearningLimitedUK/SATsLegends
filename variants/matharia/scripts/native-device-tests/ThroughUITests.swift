@@ -164,5 +164,12 @@ final class MathariaUITests: XCTestCase {
         throw Failure("Simulator timeout \(id), last native command \(previous)")
     }
 
+    // The iPad simulator needs a physical pose change before landscape play.
+    // This rotates the simulated device without forcing the app's interface.
+    @MainActor func testTurnTablet() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(XCUIDevice.shared.orientation.isLandscape)
+    }
+
 // GENERATED_GAME_TESTS
 }

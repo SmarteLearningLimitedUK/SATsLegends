@@ -242,7 +242,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     run('xcrun', ['simctl', 'bootstatus', device, '-b'], {timeout: through ? 600000 : 300000});
     if (direct) {
       const {playInstalled}=await import('./native-device-tests/through-direct.mjs');
-      await playInstalled({run,app,device,out,manifest,cases,result,save});
+      await playInstalled({run,app,device,out,manifest,cases,result,save,common});
       return;
     }
     if (result.gameplayAccessFixture && (result.coordinateJourney || process.env.QA_WARM_WEBKIT === '1')) {

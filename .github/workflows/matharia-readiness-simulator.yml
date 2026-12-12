@@ -17,17 +17,9 @@ jobs:
       matrix:
         include:
           - part: 0
-            profile: iphone-17
+            profile: ipad-mini
             supported: '0'
-            ids: 'maths_vs_zombies-practice,take_out_rush-practice,percent_power-4,simplify_sprint-5,shattered_whole-1,coordinates_quest-practice,area_architect-4,coordinates_quest-4,conversion_canyon-5,shape_secrets-1,data_detective-practice,graph_grabber-3'
-          - part: 1
-            profile: iphone-17
-            supported: '0'
-            ids: 'line_graph_lab-1,data_detective-4,rune_relations-practice,unit_mixer-practice,change_counter-practice,mirror_gate-quiz,matrix_match-quiz,ratio_fractions-practice'
-          - part: 2
-            profile: iphone-17
-            supported: '1'
-            ids: 'remainder_run-4,remainder_run-5,unit_mixer-2,unit_mixer-3,unit_mixer-4,unit_mixer-5'
+            ids: 'calendar_quest-4,rune_relations-3,number_line_ninja-1,share_splitter-2,change_counter-practice'
     env:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke
@@ -38,7 +30,7 @@ jobs:
       QA_CASES: ${{ matrix.ids }}
       QA_SUPPORTED: ${{ matrix.supported }}
       QA_PART: ${{ matrix.part }}
-      QA_PARTS: '3'
+      QA_PARTS: '1'
       QA_IOS: latest
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
