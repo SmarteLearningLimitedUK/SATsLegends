@@ -7,7 +7,7 @@ permissions:
 jobs:
   simulator:
     name: ${{ matrix.profile }} / ${{ matrix.part }}
-    runs-on: xcode-27
+    runs-on: macos-15
     timeout-minutes: 180
     permissions:
       contents: write
@@ -17,13 +17,33 @@ jobs:
       matrix:
         include:
           - part: 0
-            profile: iphone-17
+            profile: ipad-mini
             supported: '0'
-            ids: 'place_value_panic-practice,number_line_ninja-practice,prime_pop-practice,rounding_rocket-practice,change_counter-practice,mirror_gate-quiz,matrix_match-quiz'
+            ids: 'number_line_ninja-practice,number_line_ninja-3,number_line_ninja-4,number_line_ninja-5,maths_vs_zombies-1,maths_vs_zombies-practice,maths_vs_zombies-2,maths_vs_zombies-3,maths_vs_zombies-4,maths_vs_zombies-5,fraction_forge-practice,simplify_sprint-practice,take_out_rush-1,take_out_rush-2,take_out_rush-4,take_out_rush-5,fraction_forge-1,fraction_forge-2,fraction_forge-3,fraction_forge-5,simplify_sprint-1'
           - part: 1
-            profile: iphone-17
+            profile: ipad-mini
+            supported: '0'
+            ids: 'simplify_sprint-2,simplify_sprint-3,simplify_sprint-5,shattered_whole-practice,shattered_whole-1,shattered_whole-2,shattered_whole-3,shattered_whole-5,angle_arena-practice,rotation_relay-practice,coordinates_quest-practice,perimeter_path-practice,angle_arena-1,angle_arena-2,angle_arena-3,angle_arena-4,angle_arena-5,rotation_relay-1,rotation_relay-2,rotation_relay-3,rotation_relay-4'
+          - part: 2
+            profile: ipad-mini
+            supported: '0'
+            ids: 'rotation_relay-5,coordinates_quest-1,coordinates_quest-3,coordinates_quest-4,coordinates_quest-5,perimeter_path-1,perimeter_path-2,perimeter_path-3,perimeter_path-4,perimeter_path-5,shape_secrets-practice,shape_secrets-1,shape_secrets-2,shape_secrets-3,shape_secrets-4,shape_secrets-5,graph_grabber-practice,line_graph_lab-practice,data_detective-practice,graph_grabber-1,graph_grabber-2'
+          - part: 3
+            profile: ipad-mini
+            supported: '0'
+            ids: 'graph_grabber-3,graph_grabber-5,line_graph_lab-1,line_graph_lab-2,line_graph_lab-3,line_graph_lab-4,line_graph_lab-5,data_detective-1,data_detective-2,data_detective-3,data_detective-5,remainder_run-practice,remainder_run-1,remainder_run-2,remainder_run-3,remainder_run-4,remainder_run-5,rune_relations-practice,rune_relations-1,rune_relations-2,rune_relations-5'
+          - part: 4
+            profile: ipad-mini
+            supported: '0'
+            ids: 'unit_mixer-1,change_counter-1,unit_mixer-practice,unit_mixer-2,unit_mixer-3,unit_mixer-4,unit_mixer-5,change_counter-practice,change_counter-2,change_counter-3,change_counter-4,change_counter-5,calendar_quest-1,calendar_quest-practice,calendar_quest-2,calendar_quest-3,calendar_quest-5,mirror_gate-quiz,matrix_match-quiz,potion_panic-practice,potion_panic-1'
+          - part: 5
+            profile: ipad-mini
+            supported: '0'
+            ids: 'share_splitter-practice,ratio_fractions-practice,scale_builder-practice,potion_panic-2,potion_panic-3,potion_panic-4,potion_panic-5,share_splitter-1,share_splitter-3,share_splitter-4,share_splitter-5,ratio_fractions-1,ratio_fractions-2,ratio_fractions-3,ratio_fractions-4,ratio_fractions-5,scale_builder-1,scale_builder-2,scale_builder-3,scale_builder-4,scale_builder-5'
+          - part: 6
+            profile: ipad-mini
             supported: '1'
-            ids: 'rotation_relay-5,data_detective-4'
+            ids: 'area_architect-practice,area_architect-1,area_architect-2,area_architect-3,area_architect-4,area_architect-5'
     env:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke
@@ -34,9 +54,9 @@ jobs:
       QA_CASES: ${{ matrix.ids }}
       QA_SUPPORTED: ${{ matrix.supported }}
       QA_PART: ${{ matrix.part }}
-      QA_PARTS: '2'
-      QA_IOS: latest
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      QA_PARTS: '7'
+      QA_IOS: '26.2'
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
         with:
