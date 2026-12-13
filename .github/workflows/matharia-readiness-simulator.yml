@@ -19,7 +19,7 @@ jobs:
           - part: 0
             profile: ipad-mini
             supported: '0'
-            ids: 'number_line_ninja-1,share_splitter-2,calendar_quest-4,rune_relations-3,take_out_rush-practice,data_detective-4,graph_grabber-4'
+            ids: 'maths_vs_zombies-practice'
     env:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke

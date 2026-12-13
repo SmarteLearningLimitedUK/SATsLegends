@@ -138,7 +138,11 @@
           select.dispatchEvent(new Event('input', options))
           select.dispatchEvent(new Event('change', options))
         } else if (!release.closest(':disabled,[inert],[aria-disabled=true]')) {
+          const start = release.closest('[data-dialog-primary]')
           pointer('click', x, y)
+          // A fading briefing can briefly remain mounted after dismissal. Let
+          // it leave before the solver looks for the next enabled dialog.
+          if (start) await wait(550)
         }
       } finally {
         capture.restore()
