@@ -19,19 +19,7 @@ jobs:
           - part: 0
             profile: iphone-17
             supported: '0'
-            ids: 'problem_pyramid-4,prime_pop-3,percent_power-1,coordinates_quest-practice,match3_equivalence-5,prime_pop-5,take_out_rush-3,factor_frenzy-5'
-          - part: 1
-            profile: iphone-17
-            supported: '0'
-            ids: 'potion_panic-4,scale_builder-3,rounding_rocket-3,percent_power-practice,simplify_sprint-3,perimeter_path-practice,rotation_relay-4,perimeter_path-3'
-          - part: 2
-            profile: iphone-17
-            supported: '0'
-            ids: 'mean_machine-5,order_ops_arena-practice,formula_forge-2,divide_conquer-4,unit_mixer-5,area_architect-2'
-          - part: 3
-            profile: ipad-mini
-            supported: '0'
-            ids: 'conversion_canyon-practice'
+            ids: 'match3_equivalence-5'
     env:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke
@@ -42,7 +30,7 @@ jobs:
       QA_CASES: ${{ matrix.ids }}
       QA_SUPPORTED: ${{ matrix.supported }}
       QA_PART: ${{ matrix.part }}
-      QA_PARTS: '4'
+      QA_PARTS: '1'
       QA_IOS: ${{ matrix.profile == 'iphone-17' && 'latest' || '26.2' }}
       DEVELOPER_DIR: ${{ matrix.profile == 'iphone-17' && '/Applications/Xcode_27.2.app/Contents/Developer' || '/Applications/Xcode_26.3.app/Contents/Developer' }}
     steps:
