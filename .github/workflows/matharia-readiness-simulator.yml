@@ -7,7 +7,7 @@ permissions:
 jobs:
   simulator:
     name: ${{ matrix.profile }} / ${{ matrix.part }}
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 180
     permissions:
       contents: write
@@ -17,9 +17,13 @@ jobs:
       matrix:
         include:
           - part: 0
+            profile: iphone-17
+            supported: '0'
+            ids: 'remainder_run-5'
+          - part: 1
             profile: ipad-mini
             supported: '0'
-            ids: 'change_counter-practice,potion_panic-2,potion_panic-4'
+            ids: 'conversion_canyon-3'
     env:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke
@@ -30,9 +34,9 @@ jobs:
       QA_CASES: ${{ matrix.ids }}
       QA_SUPPORTED: ${{ matrix.supported }}
       QA_PART: ${{ matrix.part }}
-      QA_PARTS: '1'
-      QA_IOS: '26.2'
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      QA_PARTS: '2'
+      QA_IOS: latest
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
         with:
