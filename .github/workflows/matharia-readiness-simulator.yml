@@ -17,9 +17,9 @@ jobs:
       matrix:
         include:
           - part: 0
-            profile: iphone-17
+            profile: ipad-mini
             supported: '0'
-            ids: 'order_ops_arena-practice'
+            ids: 'time_keeper_cove-practice'
     env:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke
