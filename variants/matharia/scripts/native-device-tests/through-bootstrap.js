@@ -119,7 +119,18 @@
         // Scripted pointer events do not perform WebKit's default field focus.
         // Multi-field number pads choose their destination in the focus listener.
         if (release.matches('input,textarea,select')) release.focus()
-        if (selectLabel !== undefined) {
+        if (target === release && target.matches('input[type=range]')) {
+          // WebKit doesn't move the thumb for an untrusted pointer event.
+          // Use the hit coordinate only. The input normalises to its own step.
+          const {left,width} = target.getBoundingClientRect()
+          const low = Number(target.min || '0'), high = Number(target.max || '100')
+          const fraction = Math.min(1,Math.max(0,(x - left - 8) / Math.max(1,width - 16)))
+          const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set
+          set.call(target,String(low + (high - low) * fraction))
+          target.dispatchEvent(new Event('input',options))
+          target.dispatchEvent(new Event('change',options))
+          await wait(100)
+        } else if (selectLabel !== undefined) {
           const select = target.closest('select')
           const option = select && Array.from(select.options).find(o => o.label === selectLabel && !o.matches(':disabled'))
           if (!option) throw new Error('No selectable option ' + selectLabel + ' at ' + x + ', ' + y)
