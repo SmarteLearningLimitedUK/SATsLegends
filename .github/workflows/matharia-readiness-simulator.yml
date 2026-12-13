@@ -19,7 +19,7 @@ jobs:
           - part: 0
             profile: iphone-17
             supported: '0'
-            ids: 'problem_pyramid-4'
+            ids: 'order_ops_arena-practice'
     env:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke
