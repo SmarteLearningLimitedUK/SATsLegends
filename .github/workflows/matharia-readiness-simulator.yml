@@ -18,16 +18,88 @@ jobs:
         include:
           - part: 0
             profile: iphone-17
-            supported: '0'
-            ids: 'rounding_rocket-2,area_architect-4,coordinates_quest-5,perimeter_path-5,graph_grabber-5,data_detective-5,rune_relations-5,change_counter-1,change_counter-5,matrix_match-quiz,ratio_fractions-practice,share_splitter-5'
+            ids: 'matrix_match-quiz,data_detective-practice,problem_pyramid-2,share_splitter-2,place_value_panic-practice,place_value_panic-4,simplify_sprint-practice,simplify_sprint-4,angle_arena-1,rotation_relay-5,perimeter_path-4,graph_grabber-practice,formula_forge-practice,formula_forge-3,divide_conquer-5,change_counter-practice,area_architect-3'
           - part: 1
-            profile: iphone-17
-            supported: '0'
-            ids: 'scale_builder-5'
-          - part: 2
             profile: ipad-mini
-            supported: '0'
-            ids: 'simplify_sprint-practice,coordinates_quest-3,perimeter_path-3,graph_grabber-3,data_detective-3,rune_relations-3,change_counter-3,potion_panic-1,share_splitter-3,scale_builder-3'
+            ids: 'matrix_match-quiz,data_detective-practice,problem_pyramid-2,share_splitter-2,place_value_panic-practice,place_value_panic-4,simplify_sprint-practice,simplify_sprint-4,angle_arena-1,rotation_relay-5,perimeter_path-4,graph_grabber-practice,formula_forge-practice,formula_forge-3,divide_conquer-5,change_counter-practice,area_architect-3'
+          - part: 2
+            profile: iphone-17
+            ids: 'crystal_core-quiz,take_out_rush-4,problem_pyramid-1,potion_panic-5,scale_builder-4,rounding_rocket-5,fraction_forge-5,shattered_whole-3,polygon_palace-1,coordinates_quest-5,shape_secrets-3,graph_grabber-4,multiplication_mine-4,rune_relations-2,time_keeper_cove-2,calendar_quest-1'
+          - part: 3
+            profile: ipad-mini
+            ids: 'crystal_core-quiz,take_out_rush-4,problem_pyramid-1,potion_panic-5,scale_builder-4,rounding_rocket-5,fraction_forge-5,shattered_whole-3,polygon_palace-1,coordinates_quest-5,shape_secrets-3,graph_grabber-4,multiplication_mine-4,rune_relations-2,time_keeper_cove-2,calendar_quest-1'
+          - part: 4
+            profile: iphone-17
+            ids: 'mirror_gate-quiz,take_out_rush-5,problem_pyramid-practice,share_splitter-1,scale_builder-5,acropolis_clearout-practice,percent_power-1,shattered_whole-4,polygon_palace-2,conversion_canyon-1,shape_secrets-4,graph_grabber-5,multiplication_mine-5,rune_relations-3,time_keeper_cove-3,calendar_quest-practice'
+          - part: 5
+            profile: ipad-mini
+            ids: 'mirror_gate-quiz,take_out_rush-5,problem_pyramid-practice,share_splitter-1,scale_builder-5,acropolis_clearout-practice,percent_power-1,shattered_whole-4,polygon_palace-2,conversion_canyon-1,shape_secrets-4,graph_grabber-5,multiplication_mine-5,rune_relations-3,time_keeper_cove-3,calendar_quest-practice'
+          - part: 6
+            profile: iphone-17
+            ids: 'remainder_run-1,maths_vs_zombies-1,data_detective-1,problem_pyramid-3,share_splitter-3,number_line_ninja-practice,number_line_ninja-4,fraction_forge-1,simplify_sprint-5,angle_arena-2,coordinates_quest-1,perimeter_path-5,line_graph_lab-practice,remainder_run-practice,formula_forge-4,time_keeper_cove-1,change_counter-2,area_architect-4'
+          - part: 7
+            profile: ipad-mini
+            ids: 'remainder_run-1,maths_vs_zombies-1,data_detective-1,problem_pyramid-3,share_splitter-3,number_line_ninja-practice,number_line_ninja-4,fraction_forge-1,simplify_sprint-5,angle_arena-2,coordinates_quest-1,perimeter_path-5,line_graph_lab-practice,remainder_run-practice,formula_forge-4,time_keeper_cove-1,change_counter-2,area_architect-4'
+          - part: 8
+            profile: iphone-17
+            ids: 'match3_equivalence-3,prime_pop-3,take_out_rush-1,factor_frenzy-3,potion_panic-2,scale_builder-1,place_value_panic-3,acropolis_clearout-5,simplify_sprint-1,coordinates_quest-practice,rotation_relay-2,perimeter_path-1,mean_machine-3,line_graph_lab-5,order_ops_arena-5,divide_conquer-2,unit_mixer-3,area_architect-practice'
+          - part: 9
+            profile: ipad-mini
+            ids: 'match3_equivalence-3,prime_pop-3,take_out_rush-1,factor_frenzy-3,potion_panic-2,scale_builder-1,place_value_panic-3,acropolis_clearout-5,simplify_sprint-1,coordinates_quest-practice,rotation_relay-2,perimeter_path-1,mean_machine-3,line_graph_lab-5,order_ops_arena-5,divide_conquer-2,unit_mixer-3,area_architect-practice'
+          - part: 10
+            profile: iphone-17
+            ids: 'match3_equivalence-4,prime_pop-4,take_out_rush-2,factor_frenzy-4,potion_panic-3,scale_builder-2,number_line_ninja-3,fraction_forge-practice,simplify_sprint-2,conversion_canyon-practice,rotation_relay-3,perimeter_path-2,mean_machine-4,multiplication_mine-practice,formula_forge-1,divide_conquer-3,unit_mixer-4,area_architect-1'
+          - part: 11
+            profile: ipad-mini
+            ids: 'match3_equivalence-4,prime_pop-4,take_out_rush-2,factor_frenzy-4,potion_panic-3,scale_builder-2,number_line_ninja-3,fraction_forge-practice,simplify_sprint-2,conversion_canyon-practice,rotation_relay-3,perimeter_path-2,mean_machine-4,multiplication_mine-practice,formula_forge-1,divide_conquer-3,unit_mixer-4,area_architect-1'
+          - part: 12
+            profile: iphone-17
+            ids: 'match3_equivalence-5,prime_pop-5,take_out_rush-3,factor_frenzy-5,potion_panic-4,scale_builder-3,rounding_rocket-3,percent_power-practice,simplify_sprint-3,perimeter_path-practice,rotation_relay-4,perimeter_path-3,mean_machine-5,order_ops_arena-practice,formula_forge-2,divide_conquer-4,unit_mixer-5,area_architect-2'
+          - part: 13
+            profile: ipad-mini
+            ids: 'match3_equivalence-5,prime_pop-5,take_out_rush-3,factor_frenzy-5,potion_panic-4,scale_builder-3,rounding_rocket-3,percent_power-practice,simplify_sprint-3,perimeter_path-practice,rotation_relay-4,perimeter_path-3,mean_machine-5,order_ops_arena-practice,formula_forge-2,divide_conquer-4,unit_mixer-5,area_architect-2'
+          - part: 14
+            profile: iphone-17
+            ids: 'remainder_run-2,maths_vs_zombies-practice,data_detective-2,problem_pyramid-4,share_splitter-4,rounding_rocket-practice,rounding_rocket-4,fraction_forge-2,shattered_whole-practice,angle_arena-3,coordinates_quest-2,shape_secrets-practice,graph_grabber-1,multiplication_mine-1,formula_forge-5,unit_mixer-1,change_counter-3,area_architect-5'
+          - part: 15
+            profile: ipad-mini
+            ids: 'remainder_run-2,maths_vs_zombies-practice,data_detective-2,problem_pyramid-4,share_splitter-4,rounding_rocket-practice,rounding_rocket-4,fraction_forge-2,shattered_whole-practice,angle_arena-3,coordinates_quest-2,shape_secrets-practice,graph_grabber-1,multiplication_mine-1,formula_forge-5,unit_mixer-1,change_counter-3,area_architect-5'
+          - part: 16
+            profile: iphone-17
+            ids: 'remainder_run-3,maths_vs_zombies-2,data_detective-3,problem_pyramid-5,share_splitter-5,place_value_panic-1,place_value_panic-5,fraction_forge-3,shattered_whole-1,angle_arena-4,coordinates_quest-3,shape_secrets-1,graph_grabber-2,multiplication_mine-2,rune_relations-practice,change_counter-1,change_counter-4'
+          - part: 17
+            profile: ipad-mini
+            ids: 'remainder_run-3,maths_vs_zombies-2,data_detective-3,problem_pyramid-5,share_splitter-5,place_value_panic-1,place_value_panic-5,fraction_forge-3,shattered_whole-1,angle_arena-4,coordinates_quest-3,shape_secrets-1,graph_grabber-2,multiplication_mine-2,rune_relations-practice,change_counter-1,change_counter-4'
+          - part: 18
+            profile: iphone-17
+            ids: 'match3_equivalence-practice,prime_pop-practice,maths_vs_zombies-4,factor_frenzy-practice,share_splitter-practice,ratio_fractions-3,place_value_panic-2,acropolis_clearout-2,percent_power-3,angle_arena-practice,polygon_palace-4,conversion_canyon-3,mean_machine-practice,line_graph_lab-2,order_ops_arena-2,rune_relations-5,time_keeper_cove-5,calendar_quest-3'
+          - part: 19
+            profile: ipad-mini
+            ids: 'match3_equivalence-practice,prime_pop-practice,maths_vs_zombies-4,factor_frenzy-practice,share_splitter-practice,ratio_fractions-3,place_value_panic-2,acropolis_clearout-2,percent_power-3,angle_arena-practice,polygon_palace-4,conversion_canyon-3,mean_machine-practice,line_graph_lab-2,order_ops_arena-2,rune_relations-5,time_keeper_cove-5,calendar_quest-3'
+          - part: 20
+            profile: iphone-17
+            ids: 'match3_equivalence-1,prime_pop-1,maths_vs_zombies-5,factor_frenzy-1,ratio_fractions-practice,ratio_fractions-4,number_line_ninja-2,acropolis_clearout-3,percent_power-4,polygon_palace-practice,polygon_palace-5,conversion_canyon-4,mean_machine-1,line_graph_lab-3,order_ops_arena-3,divide_conquer-practice,unit_mixer-practice,calendar_quest-4'
+          - part: 21
+            profile: ipad-mini
+            ids: 'match3_equivalence-1,prime_pop-1,maths_vs_zombies-5,factor_frenzy-1,ratio_fractions-practice,ratio_fractions-4,number_line_ninja-2,acropolis_clearout-3,percent_power-4,polygon_palace-practice,polygon_palace-5,conversion_canyon-4,mean_machine-1,line_graph_lab-3,order_ops_arena-3,divide_conquer-practice,unit_mixer-practice,calendar_quest-4'
+          - part: 22
+            profile: iphone-17
+            ids: 'match3_equivalence-2,prime_pop-2,take_out_rush-practice,factor_frenzy-2,scale_builder-practice,ratio_fractions-5,rounding_rocket-2,acropolis_clearout-4,percent_power-5,rotation_relay-practice,rotation_relay-1,conversion_canyon-5,mean_machine-2,line_graph_lab-4,order_ops_arena-4,divide_conquer-1,unit_mixer-2,calendar_quest-5'
+          - part: 23
+            profile: ipad-mini
+            ids: 'match3_equivalence-2,prime_pop-2,take_out_rush-practice,factor_frenzy-2,scale_builder-practice,ratio_fractions-5,rounding_rocket-2,acropolis_clearout-4,percent_power-5,rotation_relay-practice,rotation_relay-1,conversion_canyon-5,mean_machine-2,line_graph_lab-4,order_ops_arena-4,divide_conquer-1,unit_mixer-2,calendar_quest-5'
+          - part: 24
+            profile: iphone-17
+            ids: 'remainder_run-5,data_detective-5,potion_panic-1,ratio_fractions-2,rounding_rocket-1,acropolis_clearout-1,percent_power-2,shattered_whole-5,polygon_palace-3,conversion_canyon-2,shape_secrets-5,line_graph_lab-1,order_ops_arena-1,rune_relations-4,time_keeper_cove-4,calendar_quest-2'
+          - part: 25
+            profile: ipad-mini
+            ids: 'remainder_run-5,data_detective-5,potion_panic-1,ratio_fractions-2,rounding_rocket-1,acropolis_clearout-1,percent_power-2,shattered_whole-5,polygon_palace-3,conversion_canyon-2,shape_secrets-5,line_graph_lab-1,order_ops_arena-1,rune_relations-4,time_keeper_cove-4,calendar_quest-2'
+          - part: 26
+            profile: iphone-17
+            ids: 'remainder_run-4,maths_vs_zombies-3,data_detective-4,potion_panic-practice,ratio_fractions-1,number_line_ninja-1,number_line_ninja-5,fraction_forge-4,shattered_whole-2,angle_arena-5,coordinates_quest-4,shape_secrets-2,graph_grabber-3,multiplication_mine-3,rune_relations-1,time_keeper_cove-practice,change_counter-5'
+          - part: 27
+            profile: ipad-mini
+            ids: 'remainder_run-4,maths_vs_zombies-3,data_detective-4,potion_panic-practice,ratio_fractions-1,number_line_ninja-1,number_line_ninja-5,fraction_forge-4,shattered_whole-2,angle_arena-5,coordinates_quest-4,shape_secrets-2,graph_grabber-3,multiplication_mine-3,rune_relations-1,time_keeper_cove-practice,change_counter-5'
     env:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke
@@ -36,9 +108,9 @@ jobs:
       QA_IN_APP: '1'
       QA_DIRECT: '1'
       QA_CASES: ${{ matrix.ids }}
-      QA_SUPPORTED: ${{ matrix.supported }}
+      QA_SUPPORTED: '0'
       QA_PART: ${{ matrix.part }}
-      QA_PARTS: '3'
+      QA_PARTS: '28'
       QA_IOS: ${{ matrix.profile == 'iphone-17' && 'latest' || '26.2' }}
       DEVELOPER_DIR: ${{ matrix.profile == 'iphone-17' && '/Applications/Xcode_27.2.app/Contents/Developer' || '/Applications/Xcode_26.3.app/Contents/Developer' }}
     steps:

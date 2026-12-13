@@ -24,7 +24,7 @@ export function collectEvent(row,e,game,file,output){
     if(!Array.isArray(notes)||!viewport)throw Error('Incomplete measurement');
     if(phase==='question')row.questions++;
     if(notes.length)row.flags++;
-    row.frames.push({phase,label,text,glyphs,notes,viewport,scroll,shot});
+    row.frames.push({phase,label,text,glyphs,notes,viewport,scroll,shot,supportEnabled:e.supportEnabled});
     return;
   }
   const last=row.frames.at(-1);
