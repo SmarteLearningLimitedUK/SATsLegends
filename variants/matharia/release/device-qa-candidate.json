@@ -1,11 +1,11 @@
 {
-  "tag": "matharia-ci-20261213-spacing",
+  "tag": "matharia-ci-20261213-standard-verified",
   "asset": "matharia-mac-testflight-candidate.zip",
-  "sha256": "179a14f71d875c4b1c735d57947bf5f9fb6a0cefbdd3b16eaf2fdf8f851cbfea",
+  "sha256": "29a4f4a58fda52db546b757db910840e811595f10f0c60fc711af177c2a3b534",
   "bundleId": "com.smartelearning.satslegends",
   "minimumIOS": "16.4",
   "sourceGitHead": "4369e4cffd58739cfeb17ecf7c3aa6f6803d0453",
   "internalTestingOnly": false,
   "closedBetaOnly": false,
-  "driverSha256": "6beb6e1d5c3bffcc0fd9b2aaf4aca3880035c23a52e21d1f2079b4cf2004fd41"
+  "driverSha256": "4fc172d55ce6471eb90cf7bbb18a28350cced5e6c1fdd64bb52cd29af07a9169"
 }
