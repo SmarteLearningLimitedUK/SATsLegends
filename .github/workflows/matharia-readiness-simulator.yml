@@ -17,13 +17,9 @@ jobs:
       matrix:
         include:
           - part: 0
-            profile: iphone-17
-            supported: '0'
-            ids: 'maths_vs_zombies-5,area_architect-practice,area_architect-1,area_architect-2,area_architect-3,area_architect-4,area_architect-5,remainder_run-4,remainder_run-5,unit_mixer-2,unit_mixer-3,unit_mixer-4,unit_mixer-5,data_detective-4,rotation_relay-5'
-          - part: 1
             profile: ipad-mini
             supported: '0'
-            ids: 'conversion_canyon-3,area_architect-practice,area_architect-1,area_architect-2,area_architect-3,area_architect-4,area_architect-5'
+            ids: 'number_line_ninja-1,share_splitter-2,calendar_quest-4,rune_relations-3,take_out_rush-practice,data_detective-4,graph_grabber-4'
     env:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke
@@ -34,7 +30,7 @@ jobs:
       QA_CASES: ${{ matrix.ids }}
       QA_SUPPORTED: ${{ matrix.supported }}
       QA_PART: ${{ matrix.part }}
-      QA_PARTS: '2'
+      QA_PARTS: '1'
       QA_IOS: '26.2'
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
