@@ -114,17 +114,17 @@ export async function playInstalled({run,app,device,out,manifest,cases,result,sa
       let lastEvent=Date.now();
       while(Date.now()<deadline&&Date.now()<idle&&row.events<1600){
         const file=join(dir,id+'-'+String(row.events+1).padStart(3,'0'));
-        if(displayCheck&&row.events>0&&row.events<=16&&Date.now()-lastEvent>4000&&!captured.has(row.events)){
+        if(displayCheck&&row.events===6&&Date.now()-lastEvent>4000&&!captured.has(row.events)){
           captured.add(row.events);
-          run('xcrun',['simctl','io',device,'screenshot',join(output,id+'-pending-'+row.events+'.png')],{timeout:10000,allowed:true});
+          run('xcrun',['simctl','io',device,'screenshot',join(output,id+'-pending-'+row.events+'.png')],{timeout:30000,allowed:true});
         }
         if(!existsSync(file+'.json')){await wait(200);continue}
         const event=JSON.parse(readFileSync(file+'.json','utf8'));
         collectEvent(row,event,game,file,output);
         store();
         lastEvent=Date.now();
-        if(displayCheck&&row.events<=16&&event.phase==='question'&&event.shot){
-          run('xcrun',['simctl','io',device,'screenshot',join(output,id+'-display-'+row.events+'.png')],{timeout:10000,allowed:true});
+        if(displayCheck&&row.events===7&&event.phase==='question'&&event.shot){
+          run('xcrun',['simctl','io',device,'screenshot',join(output,id+'-display-'+row.events+'.png')],{timeout:30000,allowed:true});
         }
         if(event.type==='end'){info.ended=true;break}
         idle=Date.now()+130000;
