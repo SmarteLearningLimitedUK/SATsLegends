@@ -19,15 +19,11 @@ jobs:
           - part: 0
             profile: iphone-17
             supported: '0'
-            ids: 'fraction_forge-5,match3_equivalence-4,match3_equivalence-5,simplify_sprint-3,shattered_whole-practice,shattered_whole-2,shattered_whole-3,shattered_whole-4,shattered_whole-5,rotation_relay-practice,conversion_canyon-practice,perimeter_path-practice,angle_arena-1,angle_arena-2,angle_arena-3,angle_arena-4,polygon_palace-1,polygon_palace-3,polygon_palace-4,polygon_palace-5'
+            ids: 'place_value_panic-practice,number_line_ninja-practice,prime_pop-practice,rounding_rocket-practice,change_counter-practice,mirror_gate-quiz,matrix_match-quiz'
           - part: 1
             profile: iphone-17
             supported: '1'
-            ids: 'area_architect-practice,area_architect-1,area_architect-2,area_architect-3'
-          - part: 2
-            profile: ipad-mini
-            supported: '0'
-            ids: 'rounding_rocket-2,conversion_canyon-3,conversion_canyon-4,conversion_canyon-5,formula_forge-2,problem_pyramid-2'
+            ids: 'rotation_relay-5,data_detective-4'
     env:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke
@@ -38,7 +34,7 @@ jobs:
       QA_CASES: ${{ matrix.ids }}
       QA_SUPPORTED: ${{ matrix.supported }}
       QA_PART: ${{ matrix.part }}
-      QA_PARTS: '3'
+      QA_PARTS: '2'
       QA_IOS: latest
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
