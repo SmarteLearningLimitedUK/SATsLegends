@@ -7,7 +7,7 @@ permissions:
 jobs:
   simulator:
     name: ${{ matrix.profile }} / ${{ matrix.part }}
-    runs-on: ${{ matrix.host }}
+    runs-on: xcode-27
     timeout-minutes: 180
     permissions:
       contents: write
@@ -17,17 +17,17 @@ jobs:
       matrix:
         include:
           - part: 0
-            host: xcode-27
-            xcode: /Applications/Xcode_27.2.app/Contents/Developer
-            ios: latest
-            profile: ipad-mini
-            ids: 'number_line_ninja-1,share_splitter-2,calendar_quest-4,rune_relations-3,take_out_rush-practice,data_detective-4,graph_grabber-4'
+            profile: iphone-17
+            supported: '0'
+            ids: 'fraction_forge-5,match3_equivalence-4,match3_equivalence-5,simplify_sprint-3,shattered_whole-practice,shattered_whole-2,shattered_whole-3,shattered_whole-4,shattered_whole-5,rotation_relay-practice,conversion_canyon-practice,perimeter_path-practice,angle_arena-1,angle_arena-2,angle_arena-3,angle_arena-4,polygon_palace-1,polygon_palace-3,polygon_palace-4,polygon_palace-5'
           - part: 1
-            host: macos-15
-            xcode: /Applications/Xcode_26.3.app/Contents/Developer
-            ios: '26.2'
+            profile: iphone-17
+            supported: '1'
+            ids: 'area_architect-practice,area_architect-1,area_architect-2,area_architect-3'
+          - part: 2
             profile: ipad-mini
-            ids: 'number_line_ninja-2,take_out_rush-3,rune_relations-4,shattered_whole-4,fraction_forge-4,coordinates_quest-2,simplify_sprint-4'
+            supported: '0'
+            ids: 'rounding_rocket-2,conversion_canyon-3,conversion_canyon-4,conversion_canyon-5,formula_forge-2,problem_pyramid-2'
     env:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke
@@ -36,11 +36,11 @@ jobs:
       QA_IN_APP: '1'
       QA_DIRECT: '1'
       QA_CASES: ${{ matrix.ids }}
-      QA_SUPPORTED: '0'
+      QA_SUPPORTED: ${{ matrix.supported }}
       QA_PART: ${{ matrix.part }}
-      QA_PARTS: '2'
-      QA_IOS: ${{ matrix.ios }}
-      DEVELOPER_DIR: ${{ matrix.xcode }}
+      QA_PARTS: '3'
+      QA_IOS: latest
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
         with:

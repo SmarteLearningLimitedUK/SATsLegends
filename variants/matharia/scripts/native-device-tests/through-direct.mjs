@@ -54,6 +54,7 @@ export async function playInstalled({run,app,device,out,manifest,cases,result,sa
   let dir=join(sandbox,'Documents','through');
   const deadline=Date.now()+146*60000;
   const tablet=result.profile.startsWith('ipad');
+  let recovered=0;
   const order=[...cases].sort((a,b)=>b.orientation.localeCompare(a.orientation));
   for (const game of order){
     if(tablet && game.orientation==='landscape' && !result.turnTest){
@@ -79,10 +80,23 @@ export async function playInstalled({run,app,device,out,manifest,cases,result,sa
       writeFileSync(join(output,id+'.json'),JSON.stringify(row));
     };
     try{
-      const launched=run('env',['SIMCTL_CHILD_MATHARIA_QA_GAME='+JSON.stringify(game),
+      const launch=()=>run('env',['SIMCTL_CHILD_MATHARIA_QA_GAME='+JSON.stringify(game),
         'SIMCTL_CHILD_MATHARIA_QA_ACCESS=unlocked','SIMCTL_CHILD_MATHARIA_IN_APP_QA=1',
         'SIMCTL_CHILD_MATHARIA_QA_ROUTE='+route,'xcrun','simctl','launch','--terminate-running-process',
-        device,bundleId,'--matharia-native-ui-test'],{timeout:180000});
+        device,bundleId,'--matharia-native-ui-test'],{timeout:180000,allowed:true});
+      let launched=launch();
+      if(launched.status!==0 && recovered<2 && !existsSync(join(dir,id+'-001.json'))){
+        // CoreSimulator may shut down mid-batch. Only retry a failed process
+        // launch, never a move or a case that already produced measurements.
+        recovered++;
+        info.initialLaunchError=launched.error||launched.stderr.slice(-400);
+        console.log('Checking device after launch failure',id,info.initialLaunchError);
+        run('xcrun',['simctl','bootstatus',device,'-b'],{timeout:540000});
+        const current=run('xcrun',['simctl','get_app_container',device,bundleId,'data']).stdout;
+        if(current!==sandbox||existsSync(join(dir,id+'-001.json')))throw Error('Simulator changed or first attempt already produced events');
+        launched=launch();
+      }
+      if(launched.status!==0)throw Error(launched.error||launched.stderr.slice(-400)||'Simulator launch failed');
       info.pid=Number(launched.stdout.match(/:\s*(\d+)\s*$/)?.[1]);
       if(!info.pid||!launched.stdout.includes(bundleId))throw Error('No simulator launch PID');
       let idle=Date.now()+260000;
