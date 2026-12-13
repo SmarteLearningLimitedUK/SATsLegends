@@ -142,7 +142,10 @@
           pointer('click', x, y)
           // A fading briefing can briefly remain mounted after dismissal. Let
           // it leave before the solver looks for the next enabled dialog.
-          if (start) await wait(550)
+          if (start) {
+            const deadline = Date.now() + 8500
+            while (start.isConnected && Date.now() < deadline) await wait(110)
+          }
         }
       } finally {
         capture.restore()
