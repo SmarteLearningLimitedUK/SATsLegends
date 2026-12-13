@@ -80,6 +80,13 @@ export async function playInstalled({run,app,device,out,manifest,cases,result,sa
       writeFileSync(join(output,id+'.json'),JSON.stringify(row));
     };
     try{
+      // Give SpringBoard time to retire the previous scene before requesting
+      // another portrait launch. Back-to-back --terminate-running-process
+      // returned a PID with a black framebuffer and no app events on iPhone.
+      if(!tablet && game!==order[0]){
+        run('xcrun',['simctl','terminate',device,bundleId],{allowed:true,timeout:30000});
+        await wait(1800);
+      }
       const launch=()=>run('env',['SIMCTL_CHILD_MATHARIA_QA_GAME='+JSON.stringify(game),
         'SIMCTL_CHILD_MATHARIA_QA_ACCESS=unlocked','SIMCTL_CHILD_MATHARIA_IN_APP_QA=1',
         'SIMCTL_CHILD_MATHARIA_QA_ROUTE='+route,'xcrun','simctl','launch','--terminate-running-process',

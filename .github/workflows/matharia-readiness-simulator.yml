@@ -7,7 +7,7 @@ permissions:
 jobs:
   simulator:
     name: ${{ matrix.profile }} / ${{ matrix.part }}
-    runs-on: macos-15
+    runs-on: ${{ matrix.profile == 'iphone-17' && 'xcode-27' || 'macos-15' }}
     timeout-minutes: 180
     permissions:
       contents: write
@@ -107,8 +107,8 @@ jobs:
       QA_SUPPORTED: ${{ matrix.supported }}
       QA_PART: ${{ matrix.part }}
       QA_PARTS: '20'
-      QA_IOS: '26.2'
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      QA_IOS: ${{ matrix.profile == 'iphone-17' && 'latest' || '26.2' }}
+      DEVELOPER_DIR: ${{ matrix.profile == 'iphone-17' && '/Applications/Xcode_27.2.app/Contents/Developer' || '/Applications/Xcode_26.3.app/Contents/Developer' }}
     steps:
       - uses: actions/checkout@v4
         with:
