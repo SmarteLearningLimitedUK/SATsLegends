@@ -1,11 +1,11 @@
 {
-  "tag": "matharia-ci-20261212-full-playthrough",
+  "tag": "matharia-ci-20261213-standard-full",
   "asset": "matharia-mac-testflight-candidate.zip",
-  "sha256": "dc54ad8a3d3521e04b22ce071bbcdfe4547b65ac37898d69c1c3745600893a5a",
+  "sha256": "ec365b23b6374aec04ff338e6f0b922982bcdd65445565b46c63c8eea6bde400",
   "bundleId": "com.smartelearning.satslegends",
   "minimumIOS": "16.4",
   "sourceGitHead": "4369e4cffd58739cfeb17ecf7c3aa6f6803d0453",
   "internalTestingOnly": false,
   "closedBetaOnly": false,
-  "driverSha256": "19bae694eb536a6261511364eb29e044a0ad7a1cec6a470aa8649dd56f40c9f1"
+  "driverSha256": "1b8f754fa4ddf650ffbb0e23b53f39761c2b12f2d2b32f423f364b146583c4fb"
 }
