@@ -19,7 +19,7 @@ jobs:
           - part: 0
             profile: ipad-mini
             supported: '0'
-            ids: 'maths_vs_zombies-practice'
+            ids: 'change_counter-practice,potion_panic-2,potion_panic-4'
     env:
       QA_DEVICE: ${{ matrix.profile }}
       QA_SCOPE: smoke
