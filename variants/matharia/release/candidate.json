@@ -1,32 +1,12 @@
 {
-  "tag": "matharia-ci-20261119-qa-fixes",
+  "tag": "matharia-ci-20261214-layouts",
   "asset": "matharia-mac-testflight-candidate.zip",
-  "sha256": "11776a3ddaf746585c666ea99bd77835a68af96b836d9303e8afb45d13e29bc1",
+  "sha256": "2a06850007044e7508f459137b3659a75d49d7027588a205a39acbb6ecc44617",
   "bundleId": "com.smartelearning.satslegends",
   "minimumIOS": "16.4",
   "sourceGitHead": "4369e4cffd58739cfeb17ecf7c3aa6f6803d0453",
   "internalTestingOnly": false,
   "closedBetaOnly": true,
   "testerLocale": "en-GB",
-  "testerNotes": "Check compact calendar date selection, iPad Scale Builder controls, all result cards, naming, child switching and offline progress. Match Mastery now removes colour cues from level 3. Area Architect level 1 is gentler and Share Splitter varies its five rounds. Progress is retained; this build does not reset saves.",
-  "verifiedSubscriptionReceipt": {
-    "appId": "6825120444",
-    "bundleId": "com.smartelearning.satslegends",
-    "build": "101.35.1",
-    "ciRun": "44309203318",
-    "createdAt": "2026-11-18T13:18:07.641Z",
-    "catalogSha256": "512b8ff1da86162088c0fcae828cf41f84eb8e7def25bf68fc73b4ff07cb4d47",
-    "products": [
-      {
-        "id": "com.smartelearning.satslegends.matharia.monthly",
-        "appleId": "6830158618",
-        "period": "ONE_MONTH"
-      },
-      {
-        "id": "com.smartelearning.satslegends.matharia.yearly",
-        "appleId": "6830160702",
-        "period": "ONE_YEAR"
-      }
-    ]
-  }
+  "testerNotes": "Please test the layouts on iPhone and iPad with Learning Support off. After playing a few games, open Measurement Mountain and play Problem Pyramid level 4. Watch the third step of the first pyramid and the change to the next board. Check for a blank screen, missing button frames, clipped text or overlapping controls. Please send a TestFlight screenshot with your device model and the step if anything looks wrong. All levels are open and saved progress is retained."
 }
