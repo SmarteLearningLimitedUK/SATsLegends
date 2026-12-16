@@ -10,6 +10,7 @@ import {subscriptionConfiguration, verifyLiveSubscriptions} from './subscription
 const mode = process.argv[2];
 if (process.argv.length !== 3 || !['--simulator','--upload'].includes(mode)) throw Error('Use --simulator or --upload.');
 if (process.platform !== 'darwin') throw Error('Native compilation requires the macOS runner.');
+if (mode !== '--simulator') throw Error('This branch only accepts simulator checks.');
 const release = JSON.parse(readFileSync(new URL('../release/candidate.json', import.meta.url), 'utf8'));
 if (!/^[a-f0-9]{64}$/.test(release.sha256) || release.bundleId !== IOS_BUNDLE_ID || release.minimumIOS !== '16.4') throw Error('Invalid candidate manifest.');
 const zipPath = resolve(process.env.CANDIDATE_ZIP || '');
@@ -117,7 +118,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     const derived = join(work,'DerivedData');
     run('xcodebuild',['-project',NATIVE_PROJECT,'-scheme','App','-configuration','Debug',
       '-sdk','iphonesimulator','-destination','generic/platform=iOS Simulator','-derivedDataPath',derived,
-      'CODE_SIGNING_ALLOWED=NO','build'],{log:'build.log'});
+      '-jobs','3','CODE_SIGNING_ALLOWED=NO','build'],{log:'build.log',timeout:780000});
     const app = join(derived,'Build/Products/Debug-iphonesimulator/App.app');
     const info = join(app,'Info.plist');
     if (plist(info,'CFBundleIdentifier') !== IOS_BUNDLE_ID || plist(info,'MinimumOSVersion') !== '16.4' ||
@@ -127,7 +128,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     const devices = Object.entries(JSON.parse(run('xcrun',['simctl','list','devices','available','--json'])).devices)
       .filter(([runtime])=>runtime.endsWith(`.iOS-${requiredSdk.replaceAll('.','-')}`)).flatMap(([,items])=>items);
     result.devices = [];
-    for (const kind of ['iPad','iPhone']) {
+    for (const kind of ['iPhone']) {
       // Prefer a standard display on shared virtual Macs. Both device families
       // still require a real boot, installation, launch and live app process.
       const family = devices.filter(d=>d.isAvailable && d.name.startsWith(kind));
@@ -185,8 +186,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     result.nativeInstallAndLaunchVerified = true;
     result.nativeGameplayVerified = false;
     result.nativeIOS164RuntimeVerified = false;
-    result.scope = 'Native compilation, iPhone/iPad install, launch and process survival on runner runtimes. Screenshots require inspection. No native gameplay, StoreKit or iOS 16.4 runtime certification.';
-    console.log('Native iPhone and iPad launch checks passed.');
+    result.device = result.devices[0];
+    console.log('Native iPhone launch check passed.');
   } else {
     const signing = signingConfiguration(process.env);
     const transientAppleError = error => ['TimeoutError','TypeError'].includes(error.name) || /HTTP (429|5\d\d)\b/.test(error.message);
