@@ -128,7 +128,13 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       .filter(([runtime])=>runtime.endsWith(`.iOS-${requiredSdk.replaceAll('.','-')}`)).flatMap(([,items])=>items);
     result.devices = [];
     for (const kind of ['iPad','iPhone']) {
-      const device = devices.find(d=>d.isAvailable && d.name.startsWith(kind));
+      // Prefer a standard display on shared virtual Macs. Both device families
+      // still require a real boot, installation, launch and live app process.
+      const family = devices.filter(d=>d.isAvailable && d.name.startsWith(kind));
+      const preferred = kind === 'iPad' ? 'iPad (A16)' : 'iPhone 17';
+      const device = family.find(d=>d.name===preferred)
+        ?? family.find(d=>!/(Max|13-inch|Pro)/.test(d.name))
+        ?? family[0];
       if (!device) throw Error(`No ${kind} simulator is available.`);
       const ownBoot = device.state !== 'Booted';
       let appLaunched = false;
@@ -138,8 +144,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         return run('xcrun',['simctl',...args],{timeout});
       };
       try {
-        if (ownBoot) sim('boot',['boot',device.udid],240000);
-        sim('wait for boot',['bootstatus',device.udid,'-b'],300000);
+        if (ownBoot) sim('boot',['boot',device.udid],480000);
+        sim('wait for boot',['bootstatus',device.udid,'-b'],720000);
         sim('install',['install',device.udid,app],300000);
         const launched = sim('launch',['launch',`--stdout=${join(out,kind+'-stdout.log')}`,`--stderr=${join(out,kind+'-stderr.log')}`,device.udid,IOS_BUNDLE_ID],180000);
         const pid = launched.match(/:\s*(\d+)\s*$/)?.[1];
