@@ -1,52 +1,12 @@
 {
-  "tag": "matharia-ci-20261214-layouts",
+  "tag": "matharia-ci-20261216-rune-harbour",
   "asset": "matharia-mac-testflight-candidate.zip",
-  "sha256": "2a06850007044e7508f459137b3659a75d49d7027588a205a39acbb6ecc44617",
+  "sha256": "c801c19cf34c9d2742e263b3e0dbb96441ef73b40b7b919d0e3dafadd824b0ac",
   "bundleId": "com.smartelearning.satslegends",
   "minimumIOS": "16.4",
   "sourceGitHead": "4369e4cffd58739cfeb17ecf7c3aa6f6803d0453",
   "internalTestingOnly": false,
   "closedBetaOnly": true,
   "testerLocale": "en-GB",
-  "testerNotes": "Please test the layouts on iPhone and iPad with Learning Support off. After playing a few games, open Measurement Mountain and play Problem Pyramid level 4. Watch the third step of the first pyramid and the change to the next board. Check for a blank screen, missing button frames, clipped text or overlapping controls. Please send a TestFlight screenshot with your device model and the step if anything looks wrong. All levels are open and saved progress is retained.",
-  "nativeLaunchEvidence": [
-    {
-      "ciRun": "49294392156",
-      "ciCommit": "feea0a35e7d3df4322548b4ece5924e3fa13a90c",
-      "verifiedWebFiles": 793,
-      "nativeCompiled": true,
-      "candidateSha256": "2a06850007044e7508f459137b3659a75d49d7027588a205a39acbb6ecc44617",
-      "sourceGitHead": "4369e4cffd58739cfeb17ecf7c3aa6f6803d0453",
-      "bundleId": "com.smartelearning.satslegends",
-      "minimumIOS": "16.4",
-      "xcode": "Xcode 27.2\nBuild version 27B52",
-      "sdkVersion": "27.2",
-      "scope": "simulator",
-      "createdAt": "2026-12-14T13:43:14.83Z",
-      "device": {
-        "name": "iPhone 17",
-        "kind": "iPhone",
-        "processSurvived": true
-      }
-    },
-    {
-      "ciRun": "49286611217",
-      "ciCommit": "4ca8a6c897461a3abf66786568da006d765986b6",
-      "verifiedWebFiles": 793,
-      "nativeCompiled": true,
-      "candidateSha256": "2a06850007044e7508f459137b3659a75d49d7027588a205a39acbb6ecc44617",
-      "sourceGitHead": "4369e4cffd58739cfeb17ecf7c3aa6f6803d0453",
-      "bundleId": "com.smartelearning.satslegends",
-      "minimumIOS": "16.4",
-      "xcode": "Xcode 27.2\nBuild version 27B52",
-      "sdkVersion": "27.2",
-      "scope": "simulator",
-      "createdAt": "2026-12-14T12:36:57.005Z",
-      "device": {
-        "name": "iPad Pro 13-inch (M5)",
-        "kind": "iPad",
-        "processSurvived": true
-      }
-    }
-  ]
+  "testerNotes": "Try Rune Relations in Operations Outpost on iPhone and iPad. Check the larger hero, the clockwork puzzle board and closing the keypad. Play Maths vs Zombies and watch the spell effects. Check Calendar Quest, Line Graph Lab and the end-of-level card for spacing. Please send a TestFlight screenshot with your device model and level if anything overlaps, clips or stalls. All levels are open. Your saved progress is kept."
 }
