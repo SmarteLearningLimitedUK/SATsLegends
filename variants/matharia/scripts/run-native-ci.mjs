@@ -85,20 +85,48 @@ with zipfile.ZipFile(sys.argv[1]) as z:
   result.verifiedWebFiles = webFiles.length;
   if (process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
       String(JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8')).inputs?.upload) !== 'false') throw Error('This test requires upload=false.');
-  // Simulator-only, two-file compatibility delta. Do not edit or repackage the original archive.
+  // Simulator-only, two-file native bridge compatibility delta. Do not edit or repackage the original archive.
   const plugin = join(nativeRoot,'variants/matharia/native/ios/App/App/MathariaServicesPlugin.swift');
   const beforeSha = 'b3ee9e22da927f50a18b88e127b305393b1f75dba62f20fe084e3c9e2226de18';
-  const testedSha = 'f65a0aad04c0deed53103e11e52c5547f1a7fddc78dfd2c39f6adeeccaea029d';
+  const testedSha = '0c1e4c086470718e28120c8ea1128fe5d9585a2de752649ebd733bbfcf346b46';
   if (release.sha256 !== 'ade1292956832e752fc717fc9f01dd3c94bf4114451b0395f5d1ac8053bc89cb' ||
       await hash(plugin) !== beforeSha) throw Error('Unexpected Swift regression baseline.');
+function adapt(source) {
+  const lines = [''].concat(source.split('\r\n'));
+  if (lines.length !== 483) throw Error('Unexpected baseline length.');
+  const indent = (start,end) => {for (let i=start;i<=end;i++) lines[i]='    '+lines[i];};
+  lines[12] = '    // Capacitor reads registration metadata and invokes selectors on its own queue.\n'+lines[12].replace('public let','public nonisolated let');
+  lines[13] = lines[13].replace('public let','public nonisolated let');
+  lines[14] = lines[14].replace('public let','public nonisolated var').replace(' = [',' {\n        [');
+  indent(15,26);
+  lines[26]+='\n    }';
+  lines[38] = lines[38].replace('override func','nonisolated override func');
+  lines[39] = '        Task { @MainActor [weak self] in self?.observeTransactions() }\n    }\n\n    @MainActor private func observeTransactions() {\n        guard updateTask == nil else { return }\n'+lines[39].replace('Task { [','Task { @MainActor [');
+  lines[45] = lines[45].replace('await MainActor.run { ','').replace(/ \}$/,'');
+  lines[51] = lines[51].replace('private static','private nonisolated static');
+  lines[53] = lines[53].replace('private func','private nonisolated func').replace('call: CAPPluginCall, operation: @escaping ()','call: sending CAPPluginCall,\n                                           operation: @escaping @Sendable ()');
+  lines[56] = '        Task { @MainActor in\n            do {\n                let response: JSObject = try await withCheckedThrowingContinuation { reply in\n                    Self.parentGateQueue.async {\n                        do { reply.resume(returning: try operation()) }\n                        catch { reply.resume(throwing: error) }\n                    }\n                }';
+  lines[57] = '                call.resolve(response)';
+  lines[58] = lines[58].replace('catch','} catch');
+  for (const n of [73,80,85,93,99,105,147,185,221,236,244]) {
+    lines[n] = lines[n].replace('@objc func','@objc nonisolated func').replace('call: CAPPluginCall','call: sending CAPPluginCall');
+  }
+  for (const n of [110,245]) lines[n]=lines[n].replace('DispatchQueue.main.async {','Task { @MainActor');
+  for (const n of [119,164]) lines[n]=lines[n].replace('private func','@MainActor private func');
+  lines[174] = lines[174].replace('periodName(', 'self.periodName(');
+  lines[327] = '    // Construct a private query per operation, keeping the Keychain identity unchanged.\n'+lines[327].replace('static let','static var').replace(' = [',' {\n        [');
+  indent(328,332);
+  lines[332] += '\n    }';
+  return lines.slice(1).join('\n').replaceAll('\n','\r\n');
+}
   const original = readFileSync(plugin,'utf8');
   const call = 'periodName(period.unit)';
   if (original.split(call).length !== 2) throw Error('Expected one reference.');
-  const tested = original.replace(call,'self.' + call);
+  const tested = adapt(original);
   if (createHash('sha256').update(tested).digest('hex') !== testedSha) throw Error('Swift regression delta mismatch.');
   writeFileSync(plugin,tested);
   if (await hash(plugin) !== testedSha) throw Error('Swift source write failed.');
-  result.swiftSource = {beforeSha,testedSha,change:'Explicit instance reference in subscription period formatting'};
+  result.swiftSource = {beforeSha,testedSha,change:'Explicit capture, main-thread isolation and serial credential operations'};
   result.archiveIsUnmodifiedBaseline = true;
   if ((pbx.match(/SWIFT_VERSION = 5\.0;/g)||[]).length !== 2) throw Error('Unexpected language configuration.');
   save();
@@ -156,56 +184,177 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     const appFolder = join(nativeRoot,'variants/matharia/native/ios/App/App');
     const sources = readdirSync(appFolder).filter(f=>f.endsWith('.swift'));
     const appFiles=sources.map(f=>join(appFolder,f));
+    const beforeDir=join(work,'before');
+    mkdirSync(beforeDir);
+    const beforeFiles=sources.map(f=>{
+      const path=join(beforeDir,f);
+      if (f==='MathariaServicesPlugin.swift') writeFileSync(path,original);
+      else if (f==='AppDelegate.swift') writeFileSync(path,originalDelegate);
+      else writeFileSync(path,readFileSync(join(appFolder,f)));
+      return path;
+    });
+    result.baseline = compile(beforeFiles,'baseline','5');
+    save();
+    result.reproducedBaselineWarning = result.baseline.passed && result.baseline.diagnostics.some(d=>d.includes("implicit use of 'self'"));
+    result.migrationInventory={files:sources,...compile(appFiles,'swift6','6',['-warnings-as-errors'])};
+    save();
+    console.log('Swift 6 inventory: ',result.migrationInventory.diagnostics.length,'diagnostics.');
 
-    result.scope='Swift compiler comparison only. No app launch was requested.';
-    result.nativeInstallAndLaunchVerified=false;
-    result.probes={};
-    function adapt(source, variant = 'main') {
-  const lines = [''].concat(source.split('\r\n'));
-  if (lines.length !== 483) throw Error('Unexpected baseline length.');
-  const indent = (start,end) => {for (let i=start;i<=end;i++) lines[i]='    '+lines[i];};
-  lines[12] = '    // Capacitor reads registration metadata and invokes selectors on its own queue.\n'+lines[12].replace('public let','public nonisolated let');
-  lines[13] = lines[13].replace('public let','public nonisolated let');
-  lines[14] = lines[14].replace('public let','public nonisolated var').replace(' = [',' {\n        [');
-  indent(15,26);
-  lines[26]+='\n    }';
-  lines[38] = lines[38].replace('override func','nonisolated override func');
-  lines[39] = '        Task { @MainActor [weak self] in self?.observeTransactions() }\n    }\n\n    @MainActor private func observeTransactions() {\n        guard updateTask == nil else { return }\n'+lines[39].replace('Task { [','Task { @MainActor [');
-  lines[45] = lines[45].replace('await MainActor.run { ','').replace(/ \}$/,'');
-  lines[51] = lines[51].replace('private static','private nonisolated static');
-  lines[53] = lines[53].replace('private func','private nonisolated func').replace('call: CAPPluginCall, operation: @escaping ()','call: sending CAPPluginCall,\n                                           operation: @escaping @Sendable ()');
-  lines[56] = '        Task { @MainActor in\n            do {\n                let response: JSObject = try await withCheckedThrowingContinuation { reply in\n                    Self.parentGateQueue.async {\n                        do { reply.resume(returning: try operation()) }\n                        catch { reply.resume(throwing: error) }\n                    }\n                }';
-  lines[57] = '                call.resolve(response)';
-  lines[58] = lines[58].replace('catch','} catch');
-  for (const n of [73,80,85,93,99,105,147,185,221,236,244]) {
-    lines[n] = lines[n].replace('@objc func','@objc nonisolated func').replace('call: CAPPluginCall','call: sending CAPPluginCall');
-  }
-  for (const n of [110,245]) lines[n]=lines[n].replace('DispatchQueue.main.async {','Task { @MainActor');
-  for (const n of [119,164]) lines[n]=lines[n].replace('private func','@MainActor private func');
-  lines[174] = lines[174].replace('periodName(', 'self.periodName(');
-  lines[327] = '    // Construct a private query per operation, keeping the Keychain identity unchanged.\n'+lines[327].replace('static let','static var').replace(' = [',' {\n        [');
-  indent(328,332);
-  lines[332] += '\n    }';
-  if (variant === 'delivered') lines[53] = lines[53].replace('throws -> JSObject', 'throws -> sending JSObject');
-  return lines.slice(1).join('\n').replaceAll('\n','\r\n');
-}
-    for(const mode of ["main","delivered"]) {
-      const dir=join(work,mode);
-      mkdirSync(dir);
-      const proposal=join(dir,'MathariaServicesPlugin.swift');
-      writeFileSync(proposal,adapt(original,mode));
-      const hashProposal=await hash(proposal);
-      if(mode==='main' && hashProposal !== '0c1e4c086470718e28120c8ea1128fe5d9585a2de752649ebd733bbfcf346b46') throw Error('Local and remote test candidates differ.');
-      const files=appFiles.map(f=>f===plugin?proposal:f);
-      const swift6=compile(files,mode+'Six','6',['-warnings-as-errors']);
-      const swift5=compile(files,mode+'Five','5',['-warnings-as-errors']);
-      result.probes[mode]={hashProposal,swift6,swift5};
-      save();
-      console.log(mode,'Swift 6',swift6.passed,swift6.diagnostics.length,'Swift 5',swift5.passed,swift5.diagnostics.length);
+    if (!result.migrationInventory.passed || !result.reproducedBaselineWarning) throw Error('Swift 6 module or prior warning check failed.');
+    if (await hash(appDelegate)!==delegateAfter || await hash(plugin)!==testedSha) throw Error('Source drift.');
+    // Check migration in a separate simulator build. Never change the real
+    // project, bundle identity or StoreKit configuration on disk in the archive.
+    const testBundle=IOS_BUNDLE_ID+'.diagnostics'+process.env.GITHUB_RUN_ID;
+    const derived6 = join(work,'Derived6');
+    const pbx6 = pbx.replaceAll('SWIFT_VERSION = 5.0;', 'SWIFT_VERSION = 6.0;')
+      .replaceAll('PRODUCT_BUNDLE_IDENTIFIER = '+IOS_BUNDLE_ID+';', 'PRODUCT_BUNDLE_IDENTIFIER = '+testBundle+';');
+    try {
+      writeFileSync(project,pbx6);
+      run('xcodebuild',['-project',NATIVE_PROJECT,'-scheme','App','-configuration','Release',
+        '-sdk','iphonesimulator','-destination','generic/platform=iOS Simulator','-derivedDataPath',derived6,
+        '-clonedSourcePackagesDirPath',join(derived,'SourcePackages'),
+        '-jobs','3','CODE_SIGNING_ALLOWED=NO','build'],{log:'swift6-build.log',timeout:640000});
+    } finally {
+      writeFileSync(project,pbx);
     }
-    const testedModes=result.probes['main'];
-    if(!testedModes.swift6.passed || !testedModes.swift5.passed) throw Error('Additional Swift bridge diagnostics. Inspect the compiler report.');
+    if (await hash(project)!==candidate.nativeProjectSha256) throw Error('Project not restored.');
+    const swift6App=join(derived6,'Build/Products/Release-iphonesimulator/App.app');
+    const log6=readFileSync(join(out,'swift6-build.log'),'utf8');
+    if(!log6.includes('** BUILD SUCCEEDED **') || !log6.includes('MathariaServicesPlugin.swift') ||
+       !log6.split('\n').some(line=>line.includes('swiftc -module-name App ')&&line.includes('-swift-version 6')) ||
+       /\.swift:\d+:\d+: (warning|error):/i.test(log6) || plist(join(swift6App,'Info.plist'),'CFBundleIdentifier')!==testBundle) {
+      throw Error('Swift 6 app verification failed.');
+    }
+    result.swift6App={isolatedBundle:true,mode:6,compiled:true,swiftWarnings:0};
+    save();
 
+    console.log('Native compilation passed; discovering simulator devices.');
+    const devices = Object.entries(JSON.parse(run('xcrun',['simctl','list','devices','available','--json'])).devices)
+      .filter(([runtime])=>runtime.endsWith(`.iOS-${requiredSdk.replaceAll('.','-')}`)).flatMap(([,items])=>items);
+    result.devices = [];
+    result.captures = [];
+    for (const kind of ['iPad']) {
+      // Prefer a standard display on shared virtual Macs. Both device families
+      // still require a real boot, installation, launch and live app process.
+      const family = devices.filter(d=>d.isAvailable && d.name.startsWith(kind));
+      const preferred = kind === 'iPad' ? 'iPad (A16)' : 'iPhone 17';
+      const device = family.find(d=>d.name===preferred)
+        ?? family.find(d=>!/(Max|13-inch|Pro)/.test(d.name))
+        ?? family[0];
+      if (!device) throw Error(`No ${kind} simulator is available.`);
+      const ownBoot = device.state !== 'Booted';
+      let appLaunched = false;
+      const sim = (stage,args,timeout) => {
+        console.log(`${kind}: ${stage} (${device.name}; timeout ${timeout/1000}s).`);
+        result.simulatorStage = {kind,name:device.name,stage,startedAt:new Date().toISOString()}; save();
+        return run('xcrun',['simctl',...args],{timeout});
+      };
+      try {
+        if (ownBoot) sim('boot',['boot',device.udid],480000);
+        sim('wait for boot',['bootstatus',device.udid,'-b'],720000);
+        sim('install',['install',device.udid,app],480000);
+        const launched = sim('launch',['launch',`--stdout=${join(out,kind+'-stdout.log')}`,`--stderr=${join(out,kind+'-stderr.log')}`,device.udid,IOS_BUNDLE_ID],180000);
+        const pid = launched.match(/:\s*(\d+)\s*$/)?.[1];
+        if (!pid) throw Error(`No ${kind} launch PID.`);
+        appLaunched = true;
+        await new Promise(done=>setTimeout(done,12000));
+        const processName = run('ps',['-p',pid,'-o','comm='],{timeout:15000});
+        if (!processName.includes('App.app/App')) throw Error(`${kind} app did not survive launch.`);
+        // A surviving process alone does not prove the simulator rendered a frame.
+        const capture = async label => {
+          const file = `${kind.toLowerCase()}-native-${label}.png`;
+          const path = join(out,file);
+          rmSync(path,{force:true});
+          sim('capture '+label,['io',device.udid,'screenshot',path],360000);
+          const png = readFileSync(path);
+          if (png.length < 33 || png.subarray(0,8).toString('hex') !== '89504e470d0a1a0a' ||
+              png.toString('ascii',12,16) !== 'IHDR' || png.subarray(-12).toString('hex') !== '0000000049454e44ae426082') {
+            throw Error(`${kind}: missing or incomplete ${label} screenshot.`);
+          }
+          const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
+          const info = run('sips',['-g','pixelWidth','-g','pixelHeight',path],{timeout:90000});
+          if (!width || !height || !info.includes('pixelWidth: '+width) || !info.includes('pixelHeight: '+height)) {
+            throw Error(`${kind}: unreadable ${label} screenshot.`);
+          }
+          const processName = run('ps',['-p',pid,'-o','comm='],{timeout:20000});
+          if (!processName.includes('App.app/App')) throw Error(`${kind} app closed during ${label}.`);
+          result.captures.push({file,kind,width,height,bytes:png.length,sha256:await hash(path)});
+          save();
+        };
+        await capture('launch');
+        // Check a second time after the intro, including a cold WebKit launch.
+        await new Promise(done=>setTimeout(done,44000));
+        await capture('settled');
+        // End only the process that this isolated simulator just launched.
+        // The simulator is otherwise also trying to composite the animated
+        // title screen while CoreSimulator tears down the guest on a busy VM.
+        if (ownBoot) {
+          try {
+            const path = run('ps',['-p',pid,'-o','comm='],{timeout:20000}).trim();
+            if (path.includes('/'+device.udid+'/') && path.endsWith('/App.app/App')) {
+              process.kill(Number(pid),'SIGTERM');
+              appLaunched=false;
+            }
+          } catch { /* Fall back to simctl for this bundle on this simulator. */ }
+        }
+        // Use a second, unique app container with no real accounts or purchases.
+        const testIndex=join(swift6App,'public','index.html');
+        if(testBundle===IOS_BUNDLE_ID || testBundle!==IOS_BUNDLE_ID+'.diagnostics'+process.env.GITHUB_RUN_ID ||
+            await hash(testIndex)!==candidate.webFiles['index.html']) throw Error('Bad test container or web entry.');
+        const pristineIndex=readFileSync(testIndex);
+        let installed=false;
+        try {
+          writeFileSync(testIndex,"<!doctype html><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"><meta charset=\"utf-8\">\n<style>body{font:22px -apple-system;background:#102235;color:white;padding:5vw}h1{font-size:29px}li{padding:7px;color:#78ebcc}h2{color:#ffd46b;font-size:21px}</style>\n<h1>Matharia · Swift 6 bridge check</h1><p>Isolated simulator · disposable data</p><ol></ol><h2>Running</h2>\n<script>\n(async()=>{\n  let stage='initialise';\n  const done=[];\n  const report=s=>{document.querySelector('h2').textContent=s;localStorage.setItem('swift-qa-v1',JSON.stringify({s,done}));};\n  const assert=(condition,label)=>{if(!condition)throw Error(label);done.push(label);const li=document.createElement('li');li.textContent=label;document.querySelector('ol').appendChild(li);report('Running');};\n  try {\n    const c=window.Capacitor;\n    const methods=['status','purchase','restore','signInWithApple','parentGateStatus','createParentPin','verifyParentPin','changeParentPin','resetParentPin','manageSubscriptions','setOrientation'];\n    assert(methods.every(m=>typeof c?.Plugins?.MathariaServices?.[m]==='function'),'All 11 plugin actions registered');\n    const call=(m,o={})=>{stage=m;return c.nativePromise('MathariaServices',m,o)};\n    const reject=async(m,options,code)=>{try{await call(m,options);return false}catch(e){return e.code===code}};\n    await call('setOrientation',{orientation:'portrait'});\n    assert(await reject('setOrientation',{orientation:'invalid'},'INVALID_ORIENTATION'),'Orientation accepted and invalid input rejected');\n    const initial=await call('parentGateStatus');\n    assert(initial.configured===false,'Empty test Keychain confirmed');\n    assert(await reject('createParentPin',{pin:'invalid'},'INVALID_PIN'),'Invalid PIN rejected');\n    const random=crypto.getRandomValues(new Uint32Array(1))[0]%1000000;\n    const pin=String(random).padStart(6,'0');\n    const next=String((random+1)%1000000).padStart(6,'0');\n    const last=String((random+2)%1000000).padStart(6,'0');\n    const created=await call('createParentPin',{pin});\n    assert(!!created.recoveryCode && (await call('parentGateStatus')).configured===true,'Test PIN saved and read');\n    assert(await reject('createParentPin',{pin:next},'PIN_ALREADY_SET'),'Duplicate creation rejected');\n    assert((await call('verifyParentPin',{pin:next})).verified===false && (await call('verifyParentPin',{pin})).verified===true,'Incorrect and correct PIN checks');\n    const changed=await call('changeParentPin',{currentPin:pin,pin:next});\n    assert(changed.changed===true && !!changed.recoveryCode && (await call('verifyParentPin',{pin:next})).verified===true,'PIN change verified');\n    const reset=await call('resetParentPin',{recoveryCode:changed.recoveryCode,pin:last});\n    assert(!!reset.recoveryCode && (await call('verifyParentPin',{pin:last})).verified===true,'PIN recovery verified');\n    assert((await Promise.all(Array.from({length:6},()=>call('parentGateStatus')))).every(v=>v.configured),'Six concurrent replies received');\n    const status=await call('status');\n    assert(typeof status.active==='boolean' && Array.isArray(status.plans),'Read-only subscription status returned');\n    report('PASS');\n  }catch(e){report('FAIL '+stage+' '+(String(e.code||'unexpected result').slice(0,48)));}\n})();\n</script>");
+          sim('install isolated bridge probe',['install',device.udid,swift6App],400000);
+          installed=true;
+          sim('launch isolated bridge probe',['launch',device.udid,testBundle],180000);
+          const data=sim('find isolated container',['get_app_container',device.udid,testBundle,'data'],40000);
+          if(!data.includes('/Containers/Data/Application/')) throw Error('No simulator test container.');
+          const readStatus="import pathlib,sys,sqlite3,json\nfor f in pathlib.Path(sys.argv[1],'Library','WebKit').rglob('*.sqlite3'):\n if 'localstorage' not in str(f).lower(): continue\n try:\n  with sqlite3.connect(f.as_uri()+'?mode=ro',uri=True,timeout=0.4) as db:\n   row=db.execute(\"select value from ItemTable where key='swift-qa-v1'\").fetchone()\n   if not row:continue\n   val=row[0]\n   if isinstance(val,bytes):val=val.decode('utf-16-le' if b'\\0' in val else 'utf8')\n   obj=json.loads(val)\n   if isinstance(obj,dict) and 's' in obj: print(json.dumps(obj));break\n except (sqlite3.Error,UnicodeError,ValueError):pass";
+          for(let n=0;n<19;n++){
+            await new Promise(done=>setTimeout(done,6000));
+            const raw=run('python3',['-c',readStatus,data],{timeout:18000});
+            if(raw){
+              result.swift6App.bridge=JSON.parse(raw);save();
+              if(result.swift6App.bridge.s!=='Running')break;
+            }
+          }
+          const img=join(out,'swift6-bridge.png');
+          sim('capture isolated bridge evidence',['io',device.udid,'screenshot',img],240000);
+          result.swift6App.captureSha256=await hash(img);save();
+          if(result.swift6App.bridge?.s!=='PASS' || result.swift6App.bridge.done.length!==11) throw Error('Check isolated simulator bridge evidence.');
+        } finally {
+          writeFileSync(testIndex,pristineIndex);
+          if(installed)sim('remove isolated bridge probe',['uninstall',device.udid,testBundle],120000);
+        }
+        result.devices.push({name:device.name,kind,processSurvived:true});
+        save(); console.log(kind+' app installed, running, two PNGs saved.');
+      } catch(error) {
+        result.simulatorFailure = {...result.simulatorStage,error:error.message}; save();
+        throw error;
+      } finally {
+        if (ownBoot) {
+          if (appLaunched) {
+            try {sim('terminate app',['terminate',device.udid,IOS_BUNDLE_ID],60000);}
+            catch(error) {
+              (result.simulatorCleanupWarnings ||= []).push({kind,name:device.name,error:error.message}); save();
+              console.warn(`${kind}: app termination failed; attempting simulator shutdown.`);
+            }
+          }
+          try {sim('shutdown',['shutdown',device.udid],180000);}
+          catch(error) {
+            (result.simulatorCleanupWarnings ||= []).push({kind,name:device.name,error:error.message}); save();
+            console.warn(`${kind}: simulator cleanup failed or timed out; validation results are retained.`);
+          }
+        }
+      }
+    }
+    result.nativeCompiled = true;
+    result.nativeInstallAndLaunchVerified = true;
+    result.nativeGameplayVerified = false;
+    result.nativeIOS164RuntimeVerified = false;
+    result.scope = 'Swift 5 standard-access Release launch and Swift 6 isolated native bridge smoke check on iPad.';
+    console.log('Fresh iPad launch and capture passed.');
   }
   result.success = true; save();
 } catch (error) {
