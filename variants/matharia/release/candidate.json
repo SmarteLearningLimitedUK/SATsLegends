@@ -1,52 +1,10 @@
 {
-  "tag": "matharia-ci-20261216-rune-harbour",
+  "tag": "matharia-ci-20261217-dependency-ipad-qa",
   "asset": "matharia-mac-testflight-candidate.zip",
-  "sha256": "c801c19cf34c9d2742e263b3e0dbb96441ef73b40b7b919d0e3dafadd824b0ac",
+  "sha256": "c14f20749d2deb07a102fef7aedd3badf33a6883d21962a7bd6d0c22f864c082",
   "bundleId": "com.smartelearning.satslegends",
   "minimumIOS": "16.4",
   "sourceGitHead": "4369e4cffd58739cfeb17ecf7c3aa6f6803d0453",
   "internalTestingOnly": false,
-  "closedBetaOnly": true,
-  "testerLocale": "en-GB",
-  "testerNotes": "Try Rune Relations in Operations Outpost on iPhone and iPad. Check the larger hero, the clockwork puzzle board and closing the keypad. Play Maths vs Zombies and watch the spell effects. Check Calendar Quest, Line Graph Lab and the end-of-level card for spacing. Please send a TestFlight screenshot with your device model and level if anything overlaps, clips or stalls. All levels are open. Your saved progress is kept.",
-  "nativeLaunchEvidence": [
-    {
-      "ciRun": "49714638948",
-      "ciCommit": "86819f620d9e75a07e36be098ca92750134eb3fa",
-      "verifiedWebFiles": 996,
-      "nativeCompiled": true,
-      "candidateSha256": "c801c19cf34c9d2742e263b3e0dbb96441ef73b40b7b919d0e3dafadd824b0ac",
-      "sourceGitHead": "4369e4cffd58739cfeb17ecf7c3aa6f6803d0453",
-      "bundleId": "com.smartelearning.satslegends",
-      "minimumIOS": "16.4",
-      "xcode": "Xcode 27.2\nBuild version 27B52",
-      "sdkVersion": "27.2",
-      "scope": "simulator",
-      "createdAt": "2026-12-16T04:05:40.055Z",
-      "device": {
-        "name": "iPhone 17",
-        "kind": "iPhone",
-        "processSurvived": true
-      }
-    },
-    {
-      "ciRun": "49709816442",
-      "ciCommit": "767b71dad501f1c9a5c3f67e459c40be7ea917e0",
-      "verifiedWebFiles": 996,
-      "nativeCompiled": true,
-      "candidateSha256": "c801c19cf34c9d2742e263b3e0dbb96441ef73b40b7b919d0e3dafadd824b0ac",
-      "sourceGitHead": "4369e4cffd58739cfeb17ecf7c3aa6f6803d0453",
-      "bundleId": "com.smartelearning.satslegends",
-      "minimumIOS": "16.4",
-      "xcode": "Xcode 27.2\nBuild version 27B52",
-      "sdkVersion": "27.2",
-      "scope": "simulator",
-      "createdAt": "2026-12-16T03:25:25.354Z",
-      "device": {
-        "name": "iPad (A16)",
-        "kind": "iPad",
-        "processSurvived": true
-      }
-    }
-  ]
+  "closedBetaOnly": false
 }

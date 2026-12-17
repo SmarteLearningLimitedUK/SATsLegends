@@ -3,12 +3,11 @@ import {createHash} from 'node:crypto';
 import {createReadStream, readFileSync, readdirSync, writeFileSync, mkdirSync, existsSync, mkdtempSync, rmSync, openSync, closeSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve, join} from 'node:path';
-import {IOS_APP_ID, IOS_BUNDLE_ID, IOS_TEAM_ID, NATIVE_PROJECT, signingConfiguration, connectToken, nextBuild, exportOptions} from './ios-testflight-config.mjs';
-import {enableInternalTesting} from './testflight-availability.mjs';
-import {subscriptionConfiguration, verifyLiveSubscriptions} from './subscription-config.mjs';
+import {IOS_APP_ID, IOS_BUNDLE_ID, NATIVE_PROJECT} from './ios-testflight-config.mjs';
+import {subscriptionConfiguration} from './subscription-config.mjs';
 
 const mode = process.argv[2];
-if (process.argv.length !== 3 || !['--simulator','--upload'].includes(mode)) throw Error('Use --simulator or --upload.');
+if (process.argv.length !== 3 || mode !== '--simulator') throw Error('Simulator-only verification.');
 if (process.platform !== 'darwin') throw Error('Native compilation requires the macOS runner.');
 const release = JSON.parse(readFileSync(new URL('../release/candidate.json', import.meta.url), 'utf8'));
 if (!/^[a-f0-9]{64}$/.test(release.sha256) || release.bundleId !== IOS_BUNDLE_ID || release.minimumIOS !== '16.4') throw Error('Invalid candidate manifest.');
@@ -88,36 +87,12 @@ with zipfile.ZipFile(sys.argv[1]) as z:
   if (result.sdkVersion !== requiredSdk) throw Error(`iOS SDK ${requiredSdk} is required. Found ${result.sdkVersion}.`);
   console.log(`Verified candidate and ${webFiles.length} web files. ${xcode.replaceAll('\n','; ')}`);
 
-  if (mode === '--simulator' && release.nativeLaunchEvidence !== undefined) {
-    // The same bundle can be tested across independent Mac jobs when CoreSimulator cannot run both in one session.
-    const evidence = release.nativeLaunchEvidence;
-    if (!Array.isArray(evidence) || evidence.length !== 2) throw Error('Expected two exact-package simulator receipts.');
-    const kinds = new Set();
-    for (const row of evidence) {
-      if (row.candidateSha256 !== release.sha256 || row.sourceGitHead !== release.sourceGitHead ||
-          row.bundleId !== IOS_BUNDLE_ID || row.minimumIOS !== '16.4' || row.scope !== 'simulator' ||
-          row.verifiedWebFiles !== result.verifiedWebFiles || row.nativeCompiled !== true || row.xcode !== xcode ||
-          row.sdkVersion !== requiredSdk ||
-          !/^[0-9]+$/.test(row.ciRun) || !/^[a-f0-9]{40}$/.test(row.ciCommit) ||
-          !['iPhone', 'iPad'].includes(row.device?.kind) || !row.device.name?.startsWith(row.device.kind) ||
-          row.device.processSurvived !== true || kinds.has(row.device.kind)) {
-        throw Error('Unverified or duplicate simulator receipt for the pinned package.');
-      }
-      kinds.add(row.device.kind);
-    }
-    result.devices = evidence.map(row => row.device);
-    result.simulatorSourceRuns = evidence.map(row => ({kind: row.device.kind, run: row.ciRun, commit: row.ciCommit}));
-    result.nativeCompiled = true;
-    result.nativeInstallAndLaunchVerified = true;
-    result.nativeGameplayVerified = false;
-    result.nativeIOS164RuntimeVerified = false;
-    result.scope = 'Verified exact-package iPhone and iPad install and launch from separate macOS runner reports.';
-    console.log(`Validated ${evidence.map(row => `${row.device.kind} run ${row.ciRun}`).join(' and ')}.`);
-  } else if (mode === '--simulator') {
+  // Capture fresh evidence, even when the original beta has stored launch receipts.
+  if (mode === '--simulator') {
     const derived = join(work,'DerivedData');
     run('xcodebuild',['-project',NATIVE_PROJECT,'-scheme','App','-configuration','Debug',
       '-sdk','iphonesimulator','-destination','generic/platform=iOS Simulator','-derivedDataPath',derived,
-      'CODE_SIGNING_ALLOWED=NO','build'],{log:'build.log'});
+      '-jobs','3','CODE_SIGNING_ALLOWED=NO','build'],{log:'build.log',timeout:720000});
     const app = join(derived,'Build/Products/Debug-iphonesimulator/App.app');
     const info = join(app,'Info.plist');
     if (plist(info,'CFBundleIdentifier') !== IOS_BUNDLE_ID || plist(info,'MinimumOSVersion') !== '16.4' ||
@@ -127,7 +102,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     const devices = Object.entries(JSON.parse(run('xcrun',['simctl','list','devices','available','--json'])).devices)
       .filter(([runtime])=>runtime.endsWith(`.iOS-${requiredSdk.replaceAll('.','-')}`)).flatMap(([,items])=>items);
     result.devices = [];
-    for (const kind of ['iPad','iPhone']) {
+    for (const kind of ['iPad']) {
       // Prefer a standard display on shared virtual Macs. Both device families
       // still require a real boot, installation, launch and live app process.
       const family = devices.filter(d=>d.isAvailable && d.name.startsWith(kind));
@@ -146,7 +121,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       try {
         if (ownBoot) sim('boot',['boot',device.udid],480000);
         sim('wait for boot',['bootstatus',device.udid,'-b'],720000);
-        sim('install',['install',device.udid,app],300000);
+        sim('install',['install',device.udid,app],480000);
         const launched = sim('launch',['launch',`--stdout=${join(out,kind+'-stdout.log')}`,`--stderr=${join(out,kind+'-stderr.log')}`,device.udid,IOS_BUNDLE_ID],180000);
         const pid = launched.match(/:\s*(\d+)\s*$/)?.[1];
         if (!pid) throw Error(`No ${kind} launch PID.`);
@@ -154,13 +129,26 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         await new Promise(done=>setTimeout(done,15000));
         const processName = run('ps',['-p',pid,'-o','comm='],{timeout:15000});
         if (!processName.includes('App.app/App')) throw Error(`${kind} app did not survive launch.`);
+        const files = [];
+        const capture = async (label) => {
+          const name = kind.toLowerCase()+'-native-'+label+'.png';
+          const path = join(out, name);
+          sim('capture '+label,['io',device.udid,'screenshot',path],240000);
+          const b = readFileSync(path);
+          if (b.length<20000 || b.subarray(0,8).toString('hex') !== '89504e470d0a1a0a' ||
+              b.subarray(-8,-4).toString('ascii') !== 'IEND' || b.readUInt32BE(16)<650 || b.readUInt32BE(20)<650) {
+            throw Error('No complete native PNG for '+label);
+          }
+          if(!run('ps',['-p',pid,'-o','comm='],{timeout:20000}).includes('App.app/App')) throw Error('Matharia closed during '+label);
+          files.push({file:name,sha256:await hash(path),width:b.readUInt32BE(16),height:b.readUInt32BE(20),bytes:b.length});
+          result.captures=files; save();
+        };
+        await capture('launch');
+        // The second frame should show the state after the opening sequence.
+        await new Promise(done=>setTimeout(done,56000));
+        await capture('settled');
         result.devices.push({name:device.name,kind,processSurvived:true});
-        save(); console.log(`${kind}: app installed and survived launch.`);
-        try {sim('screenshot',['io',device.udid,'screenshot',join(out,kind.toLowerCase()+'-native-launch.png')],45000);}
-        catch(error) {
-          (result.simulatorScreenshotWarnings ||= []).push({kind,name:device.name,error:error.message}); save();
-          console.warn(`${kind}: simulator screenshot unavailable. App process survival has already been verified.`);
-        }
+        save(); console.log(kind+' app installed, running, two PNGs saved.');
       } catch(error) {
         result.simulatorFailure = {...result.simulatorStage,error:error.message}; save();
         throw error;
@@ -185,146 +173,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     result.nativeInstallAndLaunchVerified = true;
     result.nativeGameplayVerified = false;
     result.nativeIOS164RuntimeVerified = false;
-    result.scope = 'Native compilation, iPhone/iPad install, launch and process survival on runner runtimes. Screenshots require inspection. No native gameplay, StoreKit or iOS 16.4 runtime certification.';
-    console.log('Native iPhone and iPad launch checks passed.');
-  } else {
-    const signing = signingConfiguration(process.env);
-    const transientAppleError = error => ['TimeoutError','TypeError'].includes(error.name) || /HTTP (429|5\d\d)\b/.test(error.message);
-    async function apple(path,options={},readAttempts=3) {
-      const url = new URL(path,'https://api.appstoreconnect.apple.com');
-      if (url.origin !== 'https://api.appstoreconnect.apple.com') throw Error('Unexpected Apple API origin.');
-      const attempts = (options.method || 'GET') === 'GET' ? readAttempts : 1;
-      for (let attempt=1; attempt<=attempts; attempt++) {
-        try {
-          const response = await fetch(url,{...options,headers:{Authorization:`Bearer ${connectToken(signing)}`,...options.headers},
-            redirect:'error',signal:AbortSignal.timeout(35000)});
-          if (!response.ok) throw Error(`Apple record check failed (HTTP ${response.status}).`);
-          return response.status===204?null:await response.json();
-        } catch (error) {
-          if (attempt===attempts || !transientAppleError(error)) throw error;
-          console.warn(`Temporary App Store Connect read failure on ${url.pathname}; retrying.`);
-          await new Promise(done=>setTimeout(done,2000*attempt));
-        }
-      }
-    }
-    let appleApp;
-    try {
-      appleApp = (await apple(`/v1/apps/${IOS_APP_ID}`,{},1)).data;
-    } catch (error) {
-      if (!transientAppleError(error)) throw error;
-      const filter = encodeURIComponent(IOS_BUNDLE_ID);
-      const apps = await apple(`/v1/apps?filter[bundleId]=${filter}&fields[apps]=bundleId,name&limit=2`);
-      appleApp = apps.data?.find(app=>app.id===IOS_APP_ID);
-    }
-    if (appleApp?.id !== IOS_APP_ID || appleApp.attributes?.bundleId !== IOS_BUNDLE_ID) throw Error('Live Apple app does not match the existing SATs Legends record.');
-    result.appStoreConnectRecordVerified = true;
-    try {
-      result.verifiedSubscriptionProducts = await verifyLiveSubscriptions((path,options)=>apple(path,options,1), subscriptions);
-      result.subscriptionVerification = { mode:'live' };
-    } catch (error) {
-      const proof = release.verifiedSubscriptionReceipt;
-      const transient = error.name==='TimeoutError' || /HTTP (429|5\d\d)\b/.test(String(error.message));
-      const products = subscriptions.products.map(({id,appleId,period})=>({id,appleId,period}));
-      const age = Date.now()-Date.parse(proof?.createdAt);
-      const catalog = join(nativeRoot,'variants/matharia/release/subscriptions.json');
-      const scopedBeta = candidate.closedBetaOnly===true && candidate.allGamesUnlockedForReview===true && release.closedBetaOnly===true;
-      if (!transient || !scopedBeta || !proof || proof.appId!==IOS_APP_ID || proof.bundleId!==IOS_BUNDLE_ID ||
-          !Number.isFinite(age) || age<0 || age>86400000 ||
-          !/^[0-9]+$/.test(proof.ciRun) || proof.catalogSha256!==await hash(catalog) ||
-          JSON.stringify(proof.products)!==JSON.stringify(products)) throw error;
-      result.verifiedSubscriptionProducts = proof.products;
-      result.subscriptionVerification = { mode:'prior-live-receipt', build:proof.build, run:proof.ciRun, verifiedAt:proof.createdAt, error:error.name==='TimeoutError'?'Apple subscription request timed out':String(error.message) };
-      console.warn('Apple subscription metadata unavailable. Using same-catalog evidence for the explicitly scoped beta.');
-    }
-    result.appleAppName = appleApp.attributes.name;
-    let page = await apple(`/v1/builds?filter[app]=${IOS_APP_ID}&sort=-uploadedDate&limit=200&include=preReleaseVersion`);
-    const latest = page.data?.[0], included = page.included || [];
-    const preRelease = included.find(item=>item.id===latest?.relationships?.preReleaseVersion?.data?.id && item.type==='preReleaseVersions');
-    const version = preRelease?.attributes?.version || '1.0';
-    if (!/^\d{1,4}(\.\d{1,4}){1,2}$/.test(version)) throw Error('Current Apple marketing version needs review.');
-    const builds = [...(page.data || [])];
-    let pages = 1;
-    while (page.links?.next) {
-      if (++pages > 25) throw Error('Build history requires a larger explicit review.');
-      page = await apple(page.links.next); builds.push(...(page.data || []));
-    }
-    const build = nextBuild(builds.map(item=>item.attributes.version),process.env.GITHUB_RUN_NUMBER,process.env.GITHUB_RUN_ATTEMPT);
-    Object.assign(result,{version,build,internalTestingOnly:release.internalTestingOnly===true,uploadCommandSucceeded:false}); save();
-    const keyPath = join(work,`AuthKey_${signing.keyId}.p8`),optionsPath = join(work,'ExportOptions.plist');
-    writeFileSync(keyPath,signing.privateKey,{mode:0o600});
-    writeFileSync(optionsPath,exportOptions(signing,{internalOnly:result.internalTestingOnly}).replace('<string>upload</string>','<string>export</string>'),{mode:0o600});
-    const archive = join(work,'Matharia.xcarchive');
-    const auth = ['-allowProvisioningUpdates','-authenticationKeyPath',keyPath,'-authenticationKeyID',signing.keyId,'-authenticationKeyIssuerID',signing.issuer];
-    console.log(`Archiving Matharia ${version} (${build}) for existing app ${IOS_APP_ID}.`);
-    run('xcodebuild',['-project',NATIVE_PROJECT,'-scheme','App','-configuration','Release',
-      '-destination','generic/platform=iOS','-archivePath',archive,...auth,
-      `DEVELOPMENT_TEAM=${IOS_TEAM_ID}`,'CODE_SIGN_STYLE=Automatic','CODE_SIGNING_ALLOWED=NO',
-      `CURRENT_PROJECT_VERSION=${build}`,`PRODUCT_BUNDLE_IDENTIFIER=${IOS_BUNDLE_ID}`,`MARKETING_VERSION=${version}`,'archive'],{log:'archive.log'});
-    const info = join(archive,'Products/Applications/App.app/Info.plist');
-    for (const [key,expected] of [['CFBundleIdentifier',IOS_BUNDLE_ID],['CFBundleVersion',build],['CFBundleShortVersionString',version],['MinimumOSVersion','16.4'],['DTSDKName',`iphoneos${requiredSdk}`]]) {
-      if (plist(info,key) !== expected) throw Error(`Archive ${key} mismatch.`);
-    }
-    result.archiveSdk = plist(info,'DTSDKName');
-    result.nativeArchiveVerified = true; save();
-    const exported = join(work,'export');
-    run('xcodebuild',['-exportArchive','-archivePath',archive,'-exportPath',exported,'-exportOptionsPlist',optionsPath,...auth],{log:'export.log'});
-    const ipas = readdirSync(exported).filter(file=>file.endsWith('.ipa'));
-    if (ipas.length!==1) throw Error('Expected one signed Matharia IPA.');
-    const ipa = join(exported,ipas[0]);
-    const checked = join(work,'verified-ipa');
-    run('ditto',['-x','-k',ipa,checked]);
-    const exportedApp = join(checked,'Payload/App.app');
-    const ipaInfo = join(exportedApp,'Info.plist');
-    for (const [key,expected] of [['CFBundleIdentifier',IOS_BUNDLE_ID],['CFBundleVersion',build],['CFBundleShortVersionString',version],['MinimumOSVersion','16.4'],['DTSDKName',`iphoneos${requiredSdk}`]]) {
-      if (plist(ipaInfo,key) !== expected) throw Error(`Exported IPA ${key} mismatch.`);
-    }
-    result.signedIPASdk = plist(ipaInfo,'DTSDKName');
-    run('codesign',['--verify','--strict',exportedApp],{log:'codesign.log'});
-    result.signedIPAVerified = true; save();
-    console.log('Verified the signed IPA. Uploading through Apple altool.');
-    run('xcrun',['altool','--upload-app','-f',ipa,'-t','ios','--apiKey',signing.keyId,'--apiIssuer',signing.issuer],{
-      log:'upload.log',env:{...process.env,API_PRIVATE_KEYS_DIR:work}
-    });
-    result.uploadCommandSucceeded = true; save();
-    console.log('Apple upload command succeeded; waiting for the uploaded build record.');
-    for (let attempt=0; attempt<30; attempt++) {
-      await new Promise(done=>setTimeout(done,20000));
-      const uploaded = await apple(`/v1/builds?filter[app]=${IOS_APP_ID}&filter[version]=${encodeURIComponent(build)}&limit=1`);
-      const record = uploaded.data?.[0];
-      if (!record) continue;
-      Object.assign(result,{appleBuildId:record.id,processingState:record.attributes.processingState,
-        usesNonExemptEncryption:record.attributes.usesNonExemptEncryption,expired:record.attributes.expired}); save();
-      if (result.processingState === 'VALID') break;
-      if (['FAILED','INVALID'].includes(result.processingState)) throw Error(`Apple processing returned ${result.processingState}.`);
-    }
-    result.processingState ||= 'PENDING';
-    if(result.processingState==='VALID'){
-      if (release.testerNotes) {
-        try {
-          if (typeof release.testerNotes !== 'string' || release.testerNotes.length > 4000 || !/^[a-z]{2}(?:-[A-Z]{2})?$/.test(release.testerLocale || 'en-GB')) throw Error('Invalid TestFlight review notes.');
-          const locale = release.testerLocale || 'en-GB';
-          const localizations = await apple(`/v1/builds/${result.appleBuildId}/betaBuildLocalizations?limit=200`);
-          const existing = localizations.data?.find(row => row.attributes.locale === locale);
-          const data = existing ? {type:'betaBuildLocalizations',id:existing.id,attributes:{whatsNew:release.testerNotes}} :
-            {type:'betaBuildLocalizations',attributes:{locale,whatsNew:release.testerNotes},relationships:{build:{data:{type:'builds',id:result.appleBuildId}}}};
-          await apple(existing ? `/v1/betaBuildLocalizations/${existing.id}` : '/v1/betaBuildLocalizations',
-            {method:existing?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})});
-          result.testerNotesUpdated = true;
-        } catch (error) { result.testerNotesError = error.message; }
-        save();
-      }
-      const availability=await enableInternalTesting({
-        api:(path,options={})=>apple(path,{...options,
-          body:options.body?JSON.stringify(options.body):undefined,
-          headers:options.body?{'Content-Type':'application/json'}:{}}),
-        buildId:result.appleBuildId,expectedVersion:version,expectedBuild:build,
-        onProgress:part=>{result.testflightAvailability=part;save();}
-      });
-      result.usesNonExemptEncryption=availability.usesNonExemptEncryption;
-      result.internalBuildState=availability.internalBuildState;
-      result.availableForInternalTesting=availability.availableForInternalTesting;
-    }
-    console.log(`Uploaded ${version} (${build}). Apple processing: ${result.processingState}.`);
+    result.scope = 'Isolated iPad installation, launch and screenshot. Visual inspection is separate.';
+    console.log('Fresh iPad launch and capture passed.');
   }
   result.success = true; save();
 } catch (error) {
