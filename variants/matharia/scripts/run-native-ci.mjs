@@ -83,6 +83,25 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     if (!file.startsWith(publicRoot+'/') || await hash(file) !== expected) throw Error(`Web asset failed verification: ${relative}`);
   }
   result.verifiedWebFiles = webFiles.length;
+  if (process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
+      String(JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8')).inputs?.upload) !== 'false') throw Error('This test requires upload=false.');
+  // Simulator-only, one-source delta. Do not edit or repackage the original archive.
+  const plugin = join(nativeRoot,'variants/matharia/native/ios/App/App/MathariaServicesPlugin.swift');
+  const beforeSha = 'b3ee9e22da927f50a18b88e127b305393b1f75dba62f20fe084e3c9e2226de18';
+  const testedSha = 'f65a0aad04c0deed53103e11e52c5547f1a7fddc78dfd2c39f6adeeccaea029d';
+  if (release.sha256 !== 'ade1292956832e752fc717fc9f01dd3c94bf4114451b0395f5d1ac8053bc89cb' ||
+      await hash(plugin) !== beforeSha) throw Error('Unexpected Swift regression baseline.');
+  const original = readFileSync(plugin,'utf8');
+  const call = 'periodName(period.unit)';
+  if (original.split(call).length !== 2) throw Error('Expected one reference.');
+  const tested = original.replace(call,'self.' + call);
+  if (createHash('sha256').update(tested).digest('hex') !== testedSha) throw Error('Swift regression delta mismatch.');
+  writeFileSync(plugin,tested);
+  if (await hash(plugin) !== testedSha) throw Error('Swift source write failed.');
+  result.swiftSource = {beforeSha,testedSha,change:'Explicit instance reference in subscription period formatting'};
+  result.archiveIsUnmodifiedBaseline = true;
+  if ((pbx.match(/SWIFT_VERSION = 5\.0;/g)||[]).length !== 2) throw Error('Unexpected language configuration.');
+  save();
   const xcode = run('xcodebuild',['-version']);
   result.xcode = xcode;
   const sdk = mode === '--simulator' ? 'iphonesimulator' : 'iphoneos';
@@ -101,6 +120,56 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     if (plist(info,'CFBundleIdentifier') !== IOS_BUNDLE_ID || plist(info,'MinimumOSVersion') !== '16.4' ||
         plist(info,'DTSDKName') !== `iphonesimulator${requiredSdk}`) throw Error('Simulator app has wrong identity, minimum OS or SDK.');
     result.nativeCompiled = true; save();
+    if (await hash(plugin) !== testedSha) throw Error('Built plugin differs from expected source.');
+    const log = readFileSync(join(out,'build.log'),'utf8');
+    if (!log.includes('** BUILD SUCCEEDED **') || !log.includes('MathariaServicesPlugin.swift') ||
+        !log.includes('-swift-version 5') || /implicit use of 'self'|\.swift:\d+:\d+: (warning|error):/i.test(log)) {
+      throw Error('Check application Swift build diagnostics.');
+    }
+    result.swiftCompiler = run('xcrun',['swiftc','--version']).split('\n')[0];
+    result.releaseSwift = {mode:5,swiftWarnings:0};
+    save();
+    const sdkPath = run('xcrun',['--sdk',sdk,'--show-sdk-path']);
+    const products = join(derived,'Build/Products/Release-iphonesimulator');
+    const flags = ['--sdk',sdk,'swiftc','-sdk',sdkPath,'-target','arm64-apple-ios16.4-simulator',
+      '-I',products,'-F',join(products,'PackageFrameworks'),'-F',products,'-swift-version','6','-parse-as-library','-typecheck'];
+    // Only publish compiler diagnostics, never source lines or temporary paths.
+    function typecheck(files,opts=[]) {
+      const res = spawnSync('xcrun',[...flags,...opts,...files],{cwd:work,encoding:'utf8',timeout:160000});
+      if (res.error || res.signal) throw Error('Swift 6 compiler could not run.');
+      const lines = res.stderr.split('\n').filter(l=>/^(?:\S+\.swift:\d+:\d+: |<unknown>: )?(?:error|warning): /.test(l))
+        .map(l=>l.replace(/^.*\/([^/]+\.swift:\d+:\d+: )/,'$1').replaceAll(work,'<work>').slice(0,270));
+      return {passed:res.status===0,exitCode:res.status,diagnostics:[...new Set(lines)]};
+    }
+    // Isolate the real nested closure, including the outer weak capture, using
+    // the installed StoreKit and Capacitor types and no actual product request.
+    const probe = join(work,'CatalogueCheck.swift');
+    function captureCheck(source) {
+      const chunk = (a,b) => {
+        const i=source.indexOf(a),j=source.indexOf(b,i);
+        if (i<0 || j<=i) throw Error('Missing source delimiter.');
+        return source.slice(i,j);
+      };
+      const code = ['import StoreKit','import Capacitor','import Foundation','@MainActor final class CatalogueCheck {',
+        chunk('    private var productIDs:', '    private var updateTask:'),
+        chunk('    private var catalogueTask:', '    private var purchaseBusy'),
+        chunk('    private func periodName(', '    @objc func status('),
+        chunk('    private func refreshCatalogue()', '                var access = await currentAccess()'),
+        '            } catch {}','        }','    }','}'].join('\n');
+      writeFileSync(probe,code);
+      return typecheck([probe],['-warnings-as-errors']);
+    }
+    const before = captureCheck(original);
+    const after = captureCheck(tested);
+    result.catalogueSwift6 = {before,after};
+    save();
+    console.log('Swift 6 subscription check: '+JSON.stringify(result.catalogueSwift6));
+    // Separate migration inventory, not the shipping language setting.
+    const appFolder = join(nativeRoot,'variants/matharia/native/ios/App/App');
+    const sources = readdirSync(appFolder).filter(f=>f.endsWith('.swift'));
+    result.migrationInventory = {files:sources,...typecheck(sources.map(f=>join(appFolder,f)),['-module-name','App'])};
+    save();
+    if (!after.passed || !before.diagnostics.some(d=>d.includes("implicit use of 'self'") || d.includes("explicit use of 'self'"))) throw Error('Swift 6 capture regression test did not verify the expected change.');
     console.log('Native compilation passed; discovering simulator devices.');
     const devices = Object.entries(JSON.parse(run('xcrun',['simctl','list','devices','available','--json'])).devices)
       .filter(([runtime])=>runtime.endsWith(`.iOS-${requiredSdk.replaceAll('.','-')}`)).flatMap(([,items])=>items);
@@ -196,7 +265,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     result.nativeInstallAndLaunchVerified = true;
     result.nativeGameplayVerified = false;
     result.nativeIOS164RuntimeVerified = false;
-    result.scope = 'Isolated iPad installation, launch and screenshot. Visual inspection is separate.';
+    result.scope = 'Simulator-only test of explicit Swift capture against baseline, with iPad launch and screenshot.';
     console.log('Fresh iPad launch and capture passed.');
   }
   result.success = true; save();
