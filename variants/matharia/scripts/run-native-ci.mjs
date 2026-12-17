@@ -85,7 +85,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
   result.verifiedWebFiles = webFiles.length;
   if (process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
       String(JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8')).inputs?.upload) !== 'false') throw Error('This test requires upload=false.');
-  // Simulator-only, one-source delta. Do not edit or repackage the original archive.
+  // Simulator-only, two-file compatibility delta. Do not edit or repackage the original archive.
   const plugin = join(nativeRoot,'variants/matharia/native/ios/App/App/MathariaServicesPlugin.swift');
   const beforeSha = 'b3ee9e22da927f50a18b88e127b305393b1f75dba62f20fe084e3c9e2226de18';
   const testedSha = 'f65a0aad04c0deed53103e11e52c5547f1a7fddc78dfd2c39f6adeeccaea029d';
@@ -101,6 +101,15 @@ with zipfile.ZipFile(sys.argv[1]) as z:
   result.swiftSource = {beforeSha,testedSha,change:'Explicit instance reference in subscription period formatting'};
   result.archiveIsUnmodifiedBaseline = true;
   if ((pbx.match(/SWIFT_VERSION = 5\.0;/g)||[]).length !== 2) throw Error('Unexpected language configuration.');
+  save();
+  const appDelegate = join(nativeRoot,'variants/matharia/native/ios/App/App/AppDelegate.swift');
+  const delegateBefore = '53785d9d55e942a241161010b161698901b1fe6edcb1443042055ffb3fe225e2';
+  const delegateAfter = '1b72cca38f2d234057e378baa2753d18090c3b27441205befae8bb3e2cccb930';
+  if (await hash(appDelegate)!==delegateBefore) throw Error('Unexpected delegate baseline.');
+  const originalDelegate = readFileSync(appDelegate,'utf8');
+  writeFileSync(appDelegate,originalDelegate.replace('@UIApplicationMain','@main'));
+  if (await hash(appDelegate)!==delegateAfter) throw Error('Delegate hash mismatch.');
+  result.appDelegate = {beforeSha:delegateBefore,testedSha:delegateAfter};
   save();
   const xcode = run('xcodebuild',['-version']);
   result.xcode = xcode;
@@ -132,19 +141,40 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     const sdkPath = run('xcrun',['--sdk',sdk,'--show-sdk-path']);
     const products = join(derived,'Build/Products/Release-iphonesimulator');
     const flags = ['--sdk',sdk,'swiftc','-sdk',sdkPath,'-target','arm64-apple-ios16.4-simulator',
-      '-I',products,'-F',join(products,'PackageFrameworks'),'-F',products,'-swift-version','6','-parse-as-library','-typecheck'];
-    // Only publish compiler diagnostics, never source lines or temporary paths.
-    function typecheck(files,opts=[]) {
-      const res = spawnSync('xcrun',[...flags,...opts,...files],{cwd:work,encoding:'utf8',timeout:160000});
-      if (res.error || res.signal) throw Error('Swift 6 compiler could not run.');
+      '-I',products,'-F',join(products,'PackageFrameworks'),'-F',products,'-parse-as-library',
+      '-whole-module-optimization','-O','-emit-object','-module-name','App'];
+    // Include the compiler passes after type checking. Only report diagnostic
+    // headers and keep the source, objects and scratch paths local to the VM.
+    function compile(files,label,mode,opts=[]) {
+      const obj=join(work,label+'.o');
+      const res = spawnSync('xcrun',[...flags,'-swift-version',mode,...opts,...files,'-o',obj],{cwd:work,encoding:'utf8',timeout:220000});
+      if (res.error || res.signal) throw Error('Swift compiler could not run.');
       const lines = res.stderr.split('\n').filter(l=>/^(?:\S+\.swift:\d+:\d+: |<unknown>: )?(?:error|warning): /.test(l))
-        .map(l=>l.replace(/^.*\/([^/]+\.swift:\d+:\d+: )/,'$1').replaceAll(work,'<work>').slice(0,270));
-      return {passed:res.status===0,exitCode:res.status,diagnostics:[...new Set(lines)]};
+        .map(l=>l.replace(/^.*\/([^/]+\.swift:\d+:\d+: )/,'$1').replaceAll(work,'<work>').slice(0,290));
+      return {passed:res.status===0 && existsSync(obj),exitCode:res.status,diagnostics:[...new Set(lines)]};
     }
-    // Isolate the real nested closure, including the outer weak capture, using
-    // the installed StoreKit and Capacitor types and no actual product request.
+    const appFolder = join(nativeRoot,'variants/matharia/native/ios/App/App');
+    const sources = readdirSync(appFolder).filter(f=>f.endsWith('.swift'));
+    const appFiles=sources.map(f=>join(appFolder,f));
+    const beforeDir=join(work,'before');
+    mkdirSync(beforeDir);
+    const beforeFiles=sources.map(f=>{
+      const path=join(beforeDir,f);
+      if (f==='MathariaServicesPlugin.swift') writeFileSync(path,original);
+      else if (f==='AppDelegate.swift') writeFileSync(path,originalDelegate);
+      else writeFileSync(path,readFileSync(join(appFolder,f)));
+      return path;
+    });
+    result.baseline = compile(beforeFiles,'baseline','5');
+    save();
+    result.reproducedBaselineWarning = result.baseline.passed && result.baseline.diagnostics.some(d=>d.includes("implicit use of 'self'"));
+    result.migrationInventory={files:sources,...compile(appFiles,'swift6','6')};
+    save();
+    console.log('Swift 6 inventory: ',result.migrationInventory.diagnostics.length,'diagnostics.');
+    // Isolate the StoreKit catalogue as well, so unrelated migration
+    // diagnostics cannot suppress the closure diagnostic.
     const probe = join(work,'CatalogueCheck.swift');
-    function captureCheck(source) {
+    function captureCheck(source,label) {
       const chunk = (a,b) => {
         const i=source.indexOf(a),j=source.indexOf(b,i);
         if (i<0 || j<=i) throw Error('Missing source delimiter.');
@@ -157,19 +187,14 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         chunk('    private func refreshCatalogue()', '                var access = await currentAccess()'),
         '            } catch {}','        }','    }','}'].join('\n');
       writeFileSync(probe,code);
-      return typecheck([probe],['-warnings-as-errors']);
+      return compile([probe],label,'6',['-warnings-as-errors']);
     }
-    const before = captureCheck(original);
-    const after = captureCheck(tested);
-    result.catalogueSwift6 = {before,after};
+    const before = captureCheck(original,'oldCapture');
+    const after = captureCheck(tested,'newCapture');
+    result.catalogueSwift6 = {before,after,regressionReproduced:!before.passed && before.diagnostics.some(d=>d.includes("'self'")) && after.passed};
     save();
-    console.log('Swift 6 subscription check: '+JSON.stringify(result.catalogueSwift6));
-    // Separate migration inventory, not the shipping language setting.
-    const appFolder = join(nativeRoot,'variants/matharia/native/ios/App/App');
-    const sources = readdirSync(appFolder).filter(f=>f.endsWith('.swift'));
-    result.migrationInventory = {files:sources,...typecheck(sources.map(f=>join(appFolder,f)),['-module-name','App'])};
-    save();
-    if (!after.passed || !before.diagnostics.some(d=>d.includes("implicit use of 'self'") || d.includes("explicit use of 'self'"))) throw Error('Swift 6 capture regression test did not verify the expected change.');
+    if (!after.passed || (!result.reproducedBaselineWarning && !result.catalogueSwift6.regressionReproduced)) throw Error('Capture regression test incomplete.');
+    if (await hash(appDelegate)!==delegateAfter || await hash(plugin)!==testedSha) throw Error('Source drift.');
     console.log('Native compilation passed; discovering simulator devices.');
     const devices = Object.entries(JSON.parse(run('xcrun',['simctl','list','devices','available','--json'])).devices)
       .filter(([runtime])=>runtime.endsWith(`.iOS-${requiredSdk.replaceAll('.','-')}`)).flatMap(([,items])=>items);
