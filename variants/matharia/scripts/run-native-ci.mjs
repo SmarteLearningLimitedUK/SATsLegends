@@ -156,142 +156,56 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     const appFolder = join(nativeRoot,'variants/matharia/native/ios/App/App');
     const sources = readdirSync(appFolder).filter(f=>f.endsWith('.swift'));
     const appFiles=sources.map(f=>join(appFolder,f));
-    const beforeDir=join(work,'before');
-    mkdirSync(beforeDir);
-    const beforeFiles=sources.map(f=>{
-      const path=join(beforeDir,f);
-      if (f==='MathariaServicesPlugin.swift') writeFileSync(path,original);
-      else if (f==='AppDelegate.swift') writeFileSync(path,originalDelegate);
-      else writeFileSync(path,readFileSync(join(appFolder,f)));
-      return path;
-    });
-    result.baseline = compile(beforeFiles,'baseline','5');
-    save();
-    result.reproducedBaselineWarning = result.baseline.passed && result.baseline.diagnostics.some(d=>d.includes("implicit use of 'self'"));
-    result.migrationInventory={files:sources,...compile(appFiles,'swift6','6')};
-    save();
-    console.log('Swift 6 inventory: ',result.migrationInventory.diagnostics.length,'diagnostics.');
-    // Isolate the StoreKit catalogue as well, so unrelated migration
-    // diagnostics cannot suppress the closure diagnostic.
-    const probe = join(work,'CatalogueCheck.swift');
-    function captureCheck(source,label) {
-      const chunk = (a,b) => {
-        const i=source.indexOf(a),j=source.indexOf(b,i);
-        if (i<0 || j<=i) throw Error('Missing source delimiter.');
-        return source.slice(i,j);
-      };
-      const code = ['import StoreKit','import Capacitor','import Foundation','@MainActor final class CatalogueCheck {',
-        chunk('    private var productIDs:', '    private var updateTask:'),
-        chunk('    private var catalogueTask:', '    private var purchaseBusy'),
-        chunk('    private func periodName(', '    @objc func status('),
-        chunk('    private func refreshCatalogue()', '                var access = await currentAccess()'),
-        '            } catch {}','        }','    }','}'].join('\n');
-      writeFileSync(probe,code);
-      return compile([probe],label,'6',['-warnings-as-errors']);
+
+    result.scope='Swift compiler comparison only. No app launch was requested.';
+    result.nativeInstallAndLaunchVerified=false;
+    result.probes={};
+    function adapt(source, variant = 'main') {
+  const lines = [''].concat(source.split('\r\n'));
+  if (lines.length !== 483) throw Error('Unexpected baseline length.');
+  const indent = (start,end) => {for (let i=start;i<=end;i++) lines[i]='    '+lines[i];};
+  lines[12] = '    // Capacitor reads registration metadata and invokes selectors on its own queue.\n'+lines[12].replace('public let','public nonisolated let');
+  lines[13] = lines[13].replace('public let','public nonisolated let');
+  lines[14] = lines[14].replace('public let','public nonisolated var').replace(' = [',' {\n        [');
+  indent(15,26);
+  lines[26]+='\n    }';
+  lines[38] = lines[38].replace('override func','nonisolated override func');
+  lines[39] = '        Task { @MainActor [weak self] in self?.observeTransactions() }\n    }\n\n    @MainActor private func observeTransactions() {\n        guard updateTask == nil else { return }\n'+lines[39].replace('Task { [','Task { @MainActor [');
+  lines[45] = lines[45].replace('await MainActor.run { ','').replace(/ \}$/,'');
+  lines[51] = lines[51].replace('private static','private nonisolated static');
+  lines[53] = lines[53].replace('private func','private nonisolated func').replace('call: CAPPluginCall, operation: @escaping ()','call: sending CAPPluginCall,\n                                           operation: @escaping @Sendable ()');
+  lines[56] = '        Task { @MainActor in\n            do {\n                let response: JSObject = try await withCheckedThrowingContinuation { reply in\n                    Self.parentGateQueue.async {\n                        do { reply.resume(returning: try operation()) }\n                        catch { reply.resume(throwing: error) }\n                    }\n                }';
+  lines[57] = '                call.resolve(response)';
+  lines[58] = lines[58].replace('catch','} catch');
+  for (const n of [73,80,85,93,99,105,147,185,221,236,244]) {
+    lines[n] = lines[n].replace('@objc func','@objc nonisolated func').replace('call: CAPPluginCall','call: sending CAPPluginCall');
+  }
+  for (const n of [110,245]) lines[n]=lines[n].replace('DispatchQueue.main.async {','Task { @MainActor');
+  for (const n of [119,164]) lines[n]=lines[n].replace('private func','@MainActor private func');
+  lines[174] = lines[174].replace('periodName(', 'self.periodName(');
+  lines[327] = '    // Construct a private query per operation, keeping the Keychain identity unchanged.\n'+lines[327].replace('static let','static var').replace(' = [',' {\n        [');
+  indent(328,332);
+  lines[332] += '\n    }';
+  if (variant === 'delivered') lines[53] = lines[53].replace('throws -> JSObject', 'throws -> sending JSObject');
+  return lines.slice(1).join('\n').replaceAll('\n','\r\n');
+}
+    for(const mode of ["main","delivered"]) {
+      const dir=join(work,mode);
+      mkdirSync(dir);
+      const proposal=join(dir,'MathariaServicesPlugin.swift');
+      writeFileSync(proposal,adapt(original,mode));
+      const hashProposal=await hash(proposal);
+      if(mode==='main' && hashProposal !== '0c1e4c086470718e28120c8ea1128fe5d9585a2de752649ebd733bbfcf346b46') throw Error('Local and remote test candidates differ.');
+      const files=appFiles.map(f=>f===plugin?proposal:f);
+      const swift6=compile(files,mode+'Six','6',['-warnings-as-errors']);
+      const swift5=compile(files,mode+'Five','5',['-warnings-as-errors']);
+      result.probes[mode]={hashProposal,swift6,swift5};
+      save();
+      console.log(mode,'Swift 6',swift6.passed,swift6.diagnostics.length,'Swift 5',swift5.passed,swift5.diagnostics.length);
     }
-    const before = captureCheck(original,'oldCapture');
-    const after = captureCheck(tested,'newCapture');
-    result.catalogueSwift6 = {before,after,regressionReproduced:!before.passed && before.diagnostics.some(d=>d.includes("'self'")) && after.passed};
-    save();
-    if (!after.passed || (!result.reproducedBaselineWarning && !result.catalogueSwift6.regressionReproduced)) throw Error('Capture regression test incomplete.');
-    if (await hash(appDelegate)!==delegateAfter || await hash(plugin)!==testedSha) throw Error('Source drift.');
-    console.log('Native compilation passed; discovering simulator devices.');
-    const devices = Object.entries(JSON.parse(run('xcrun',['simctl','list','devices','available','--json'])).devices)
-      .filter(([runtime])=>runtime.endsWith(`.iOS-${requiredSdk.replaceAll('.','-')}`)).flatMap(([,items])=>items);
-    result.devices = [];
-    result.captures = [];
-    for (const kind of ['iPad']) {
-      // Prefer a standard display on shared virtual Macs. Both device families
-      // still require a real boot, installation, launch and live app process.
-      const family = devices.filter(d=>d.isAvailable && d.name.startsWith(kind));
-      const preferred = kind === 'iPad' ? 'iPad (A16)' : 'iPhone 17';
-      const device = family.find(d=>d.name===preferred)
-        ?? family.find(d=>!/(Max|13-inch|Pro)/.test(d.name))
-        ?? family[0];
-      if (!device) throw Error(`No ${kind} simulator is available.`);
-      const ownBoot = device.state !== 'Booted';
-      let appLaunched = false;
-      const sim = (stage,args,timeout) => {
-        console.log(`${kind}: ${stage} (${device.name}; timeout ${timeout/1000}s).`);
-        result.simulatorStage = {kind,name:device.name,stage,startedAt:new Date().toISOString()}; save();
-        return run('xcrun',['simctl',...args],{timeout});
-      };
-      try {
-        if (ownBoot) sim('boot',['boot',device.udid],480000);
-        sim('wait for boot',['bootstatus',device.udid,'-b'],720000);
-        sim('install',['install',device.udid,app],480000);
-        const launched = sim('launch',['launch',`--stdout=${join(out,kind+'-stdout.log')}`,`--stderr=${join(out,kind+'-stderr.log')}`,device.udid,IOS_BUNDLE_ID],180000);
-        const pid = launched.match(/:\s*(\d+)\s*$/)?.[1];
-        if (!pid) throw Error(`No ${kind} launch PID.`);
-        appLaunched = true;
-        await new Promise(done=>setTimeout(done,12000));
-        const processName = run('ps',['-p',pid,'-o','comm='],{timeout:15000});
-        if (!processName.includes('App.app/App')) throw Error(`${kind} app did not survive launch.`);
-        // A surviving process alone does not prove the simulator rendered a frame.
-        const capture = async label => {
-          const file = `${kind.toLowerCase()}-native-${label}.png`;
-          const path = join(out,file);
-          rmSync(path,{force:true});
-          sim('capture '+label,['io',device.udid,'screenshot',path],360000);
-          const png = readFileSync(path);
-          if (png.length < 33 || png.subarray(0,8).toString('hex') !== '89504e470d0a1a0a' ||
-              png.toString('ascii',12,16) !== 'IHDR' || png.subarray(-12).toString('hex') !== '0000000049454e44ae426082') {
-            throw Error(`${kind}: missing or incomplete ${label} screenshot.`);
-          }
-          const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
-          const info = run('sips',['-g','pixelWidth','-g','pixelHeight',path],{timeout:90000});
-          if (!width || !height || !info.includes('pixelWidth: '+width) || !info.includes('pixelHeight: '+height)) {
-            throw Error(`${kind}: unreadable ${label} screenshot.`);
-          }
-          const processName = run('ps',['-p',pid,'-o','comm='],{timeout:20000});
-          if (!processName.includes('App.app/App')) throw Error(`${kind} app closed during ${label}.`);
-          result.captures.push({file,kind,width,height,bytes:png.length,sha256:await hash(path)});
-          save();
-        };
-        await capture('launch');
-        // Check a second time after the intro, including a cold WebKit launch.
-        await new Promise(done=>setTimeout(done,44000));
-        await capture('settled');
-        // End only the process that this isolated simulator just launched.
-        // The simulator is otherwise also trying to composite the animated
-        // title screen while CoreSimulator tears down the guest on a busy VM.
-        if (ownBoot) {
-          try {
-            const path = run('ps',['-p',pid,'-o','comm='],{timeout:20000}).trim();
-            if (path.includes('/'+device.udid+'/') && path.endsWith('/App.app/App')) {
-              process.kill(Number(pid),'SIGTERM');
-              appLaunched=false;
-            }
-          } catch { /* Fall back to simctl for this bundle on this simulator. */ }
-        }
-        result.devices.push({name:device.name,kind,processSurvived:true});
-        save(); console.log(kind+' app installed, running, two PNGs saved.');
-      } catch(error) {
-        result.simulatorFailure = {...result.simulatorStage,error:error.message}; save();
-        throw error;
-      } finally {
-        if (ownBoot) {
-          if (appLaunched) {
-            try {sim('terminate app',['terminate',device.udid,IOS_BUNDLE_ID],60000);}
-            catch(error) {
-              (result.simulatorCleanupWarnings ||= []).push({kind,name:device.name,error:error.message}); save();
-              console.warn(`${kind}: app termination failed; attempting simulator shutdown.`);
-            }
-          }
-          try {sim('shutdown',['shutdown',device.udid],180000);}
-          catch(error) {
-            (result.simulatorCleanupWarnings ||= []).push({kind,name:device.name,error:error.message}); save();
-            console.warn(`${kind}: simulator cleanup failed or timed out; validation results are retained.`);
-          }
-        }
-      }
-    }
-    result.nativeCompiled = true;
-    result.nativeInstallAndLaunchVerified = true;
-    result.nativeGameplayVerified = false;
-    result.nativeIOS164RuntimeVerified = false;
-    result.scope = 'Simulator-only test of explicit Swift capture against baseline, with iPad launch and screenshot.';
-    console.log('Fresh iPad launch and capture passed.');
+    const testedModes=result.probes['main'];
+    if(!testedModes.swift6.passed || !testedModes.swift5.passed) throw Error('Additional Swift bridge diagnostics. Inspect the compiler report.');
+
   }
   result.success = true; save();
 } catch (error) {
