@@ -21,7 +21,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: lexcoria-testflight
+  group: lexcoria-testflight-internal-upload
   cancel-in-progress: false
 
 jobs:
@@ -54,8 +54,8 @@ jobs:
         name: Fetch and verify native candidate
         env:
           GH_TOKEN: ${{ github.token }}
-          CANDIDATE_TAG: lexcoria-ios-20261211-b30c9efd
-          CANDIDATE_SHA256: b30c9efd5daf52fae8522bd1a49b123afae62eb9a64695cf192f246e7708e66f
+          CANDIDATE_TAG: lexcoria-ios-20261222-0f6bb814
+          CANDIDATE_SHA256: 0f6bb814a9abdb867b2151b20d3afb4d7f7b976fa114a8a9dff2e1222b94b904
         shell: bash
         run: |
           set -euo pipefail
