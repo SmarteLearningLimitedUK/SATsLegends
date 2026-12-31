@@ -1,4 +1,4 @@
-import {spawnSync} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {createReadStream, readFileSync, readdirSync, writeFileSync, mkdirSync, existsSync, mkdtempSync, rmSync, openSync, closeSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -86,7 +86,7 @@ function launchDiagnostics(device,kind,pid) {
   const redact=x=>String(x||'').replace(/(?:https?|file):\S+|\b[\w.-]+@\S+|[A-Za-z0-9+/=_-]{40,}/g,'[omitted]').slice(0,560);
   const inspect=dir=>{
     if (!existsSync(dir)) return;
-    for (const file of readdirSync(dir).filter(n=>/^App[-_].*\.ips$/.test(n)).sort().slice(-7)) {
+    for (const file of readdirSync(dir).filter(n=>/^(?:App|Matharia)[-_].*\.ips$/i.test(n)).sort().slice(-7)) {
       try {
         const raw=readFileSync(join(dir,file),'utf8');
         const d=JSON.parse(raw.slice(raw.indexOf('\n')+1));
@@ -114,10 +114,49 @@ function launchDiagnostics(device,kind,pid) {
   }catch{}
   try {
     inspect(join(home,'Library/Logs/DiagnosticReports'));
+    inspect(join(home,'Library/Logs/DiagnosticReports/Retired'));
     inspect(join(home,'Library/Developer/CoreSimulator/Devices',device.udid,'data/Library/Logs/CrashReporter'));
   }catch{}
   writeFileSync(join(out,kind+'-diagnostics.json'),JSON.stringify(report,null,2)+'\n');
   console.log(kind+' exit diagnostics: '+report.crashes.length+' matching incidents, '+report.events.length+' filtered system events.');
+}
+
+
+// A *failed* first launch may be reproduced once in LLDB to get a useful
+// symbolicated stack. A debugger launch can never count as a passing test.
+function reproduceLaunchFailure(device,kind) {
+  const record={kind,scope:'Only the failed Matharia simulator app, stack frames only.'};
+  const environment=Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('ASC_')));
+  const command=(file,args,timeout)=>spawnSync(file,args,{cwd:nativeRoot,env:environment,encoding:'utf8',killSignal:'SIGKILL',timeout,maxBuffer:8*1024*1024});
+  const sim=(args,timeout)=>command('xcrun',['simctl',...args],timeout);
+  let child;
+  try {
+    const check=sim(['get_app_container',device.udid,IOS_BUNDLE_ID,'app'],35000);
+    const installed=check.stdout?.trim();
+    if(check.status!==0||!installed?.endsWith('/App.app')||!existsSync(join(installed,'App')) ||
+        plist(join(installed,'Info.plist'),'CFBundleIdentifier')!==IOS_BUNDLE_ID) return;
+    const launched=sim(['launch','--wait-for-debugger',device.udid,IOS_BUNDLE_ID],110000);
+    const pid=launched.stdout?.match(/:\s*(\d+)\s*$/)?.[1];
+    record.started=Boolean(pid);
+    if(!pid||launched.status!==0)return;
+    child=pid;
+    const target=command('ps',['-p',pid,'-o','comm='],10000).stdout?.trim();
+    if(!target?.endsWith('/App.app/App') || !(target.toLowerCase().includes(device.udid.toLowerCase()) || target.includes(installed.split('/').slice(-2).join('/')+'/App'))) {record.identityMismatch=true;return;}
+    const args=['lldb','--batch','--no-lldbinit','-p',pid];
+    // LLDB discovers the image and its dSYM from the simulator process.
+    args.push('-o','process continue','-k','thread backtrace -c 90','-k','thread backtrace all -c 10','-o','thread backtrace -c 90');
+    const trace=command('xcrun',args,210000);
+    record.exit=trace.status;record.error=trace.error?.code;
+    record.stack=(String(trace.stdout||'')+'\n'+String(trace.stderr||'')).split('\n')
+      .filter(l=>/(frame #|stop reason|thread #|^error:|^warning:|EXC_BAD_ACCESS|SIGSEGV|stack overflow|failed to attach|exited with status|process exited)/i.test(l)
+        && !/authorization|token=|cookie|password|secret|private key|bearer/i.test(l))
+      .map(l=>l.replace(/0x[0-9a-f]{7,}/gi,'<addr>').replace(/https?:\S+|\S+@\S+|[A-Za-z0-9+/=_-]{56,}/g,'[omitted]').slice(0,380)).slice(0,220);
+    for(const line of record.stack.filter(l=>/stop reason|EXC_BAD_ACCESS|SIGSEGV|error:|frame #(?:[0-9]|1[0-4]):/.test(l)).slice(0,18))console.log(kind+' diagnostic '+line);
+  }catch{record.diagnosticUnavailable=true;}
+  finally{
+    if(child)sim(['terminate',device.udid,IOS_BUNDLE_ID],35000);
+    writeFileSync(join(out,kind+'-launch-stack.json'),JSON.stringify(record,null,2)+'\n');
+  }
 }
 
 async function hash(path) {
@@ -184,8 +223,15 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     const derived = join(work,'DerivedData');
     run('xcodebuild',['-project',NATIVE_PROJECT,'-scheme','App','-configuration','Release',
       '-sdk','iphonesimulator','-destination','generic/platform=iOS Simulator','-derivedDataPath',derived,
-      'CODE_SIGNING_ALLOWED=NO','build'],{log:'build.log'});
+      'CODE_SIGNING_ALLOWED=YES','CODE_SIGNING_REQUIRED=YES','CODE_SIGN_IDENTITY=-',
+      'CODE_SIGN_STYLE=Manual','DEVELOPMENT_TEAM=','build'],{log:'build.log'});
     const app = join(derived,'Build/Products/Release-iphonesimulator/App.app');
+    // Match the existing simulator QA project's ad hoc signature. No signing
+    // credentials are present in this job. Distribution signing is separate.
+    run('codesign',['--verify','--deep','--strict',app]);
+    const simSignature=spawnSync('codesign',['-d','--verbose=4',app],{encoding:'utf8',timeout:30000});
+    if(simSignature.status!==0 || !simSignature.stderr.includes('Signature=adhoc'))throw Error('Simulator signature unavailable.');
+    result.simulatorAdHocSignatureVerified=true;
     const info = join(app,'Info.plist');
     if (plist(info,'CFBundleIdentifier') !== IOS_BUNDLE_ID || plist(info,'MinimumOSVersion') !== '16.4' ||
         plist(info,'DTSDKName') !== `iphonesimulator${requiredSdk}`) throw Error('Simulator app has wrong identity, minimum OS or SDK.');
@@ -211,13 +257,40 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         return run('xcrun',['simctl',...args],{timeout});
       };
       const wait=ms=>new Promise(done=>setTimeout(done,ms));
+      const waitForDevice=async()=>{
+        result.simulatorStage={kind,name:device.name,stage:'wait for boot',startedAt:new Date().toISOString()};save();
+        const started=Date.now(), bootLog=join(work,kind+'-startup.log');
+        const fd=openSync(bootLog,'w');
+        let proc;
+        try{
+          const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('ASC_')));
+          proc=spawn('xcrun',['simctl','bootstatus',device.udid,'-b'],{cwd:nativeRoot,env,stdio:['ignore',fd,fd]});
+        } finally {closeSync(fd);}
+        console.log(kind+': waiting for simulator startup, maximum 12 minutes.');
+        await new Promise((resolveBoot,rejectBoot)=>{
+          let finished=false;
+          const beat=setInterval(()=>console.log(kind+': still starting simulator ('+Math.floor((Date.now()-started)/1000)+'s).'),60000);
+          const finish=error=>{
+            if(finished)return;
+            finished=true;clearInterval(beat);clearTimeout(timer);
+            if(error)rejectBoot(error);else resolveBoot();
+          };
+          const timer=setTimeout(()=>{
+            try{proc.kill('SIGKILL');proc.unref();}catch{}
+            finish(Error(kind+' simulator did not finish starting in 12 minutes.'));
+          },720000);
+          proc.once('error',finish);
+          proc.once('exit',(code,signal)=>finish(code===0?null:Error(kind+' simulator startup failed: '+String(signal||code))));
+        });
+        console.log(kind+': simulator boot completed in '+Math.floor((Date.now()-started)/1000)+'s.');
+      };
       const stillAlive=()=>{
         const live=spawnSync('ps',['-p',pid,'-o','comm='],{encoding:'utf8',timeout:15000});
         return live.status===0 && live.stdout.includes('App.app/App');
       };
       try {
         if (ownBoot) sim('boot',['boot',device.udid],480000);
-        sim('wait for boot',['bootstatus',device.udid,'-b'],720000);
+        await waitForDevice();
         // A fresh virtual device is still initialising WebKit and the compositor
         // at bootstatus. Start the system browser, without loading a URL, before
         // installing the app for its first launch. No app data is pre-populated.
@@ -249,7 +322,10 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         const failure = {...result.simulatorStage,error:error.message};
         (result.simulatorFailures ||= []).push(failure); save();
         console.error(kind+': '+error.message);
-        launchDiagnostics(device,kind,pid);
+        if(pid) {
+          launchDiagnostics(device,kind,pid);
+          if (!stillAlive()) reproduceLaunchFailure(device,kind);
+        }
       } finally {
         if (ownBoot) {
           if (appLaunched && stillAlive()) {
