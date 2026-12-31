@@ -59,7 +59,7 @@ async function selectReleaseBuild(api, proof) {
   const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
   if (appId!=='6825120444' || bundleId!=='com.smartelearning.satslegends' || version!=='1.0' ||
       !uuid.test(appleBuildId) || !/^\d{1,4}\.\d{1,2}\.\d{1,2}$/.test(build) ||
-      proof.candidateSha256!=='139dddc62c17ed3dd2c495e40002347eb87f5d026431f82e301b229bf068d694' ||
+      proof.candidateSha256!=='9063d1a0eedd848ac908f10f8c52689e0c807fc443153849839ca0af23e46a3b' ||
       proof.standardAccess!==true || proof.internalTestingOnly!==false ||
       proof.signedIPAVerified!==true || proof.uploadCommandSucceeded!==true ||
       proof.processingState!=='VALID') throw Error('Missing verified release evidence.');
