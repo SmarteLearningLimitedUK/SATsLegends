@@ -35,13 +35,55 @@ function run(command,args,{cwd=nativeRoot,log,timeout=1800000,env=process.env}={
   }
   return result.stdout?.trim() || '';
 }
+// Prepare the existing iOS draft using only this upload. Never replace another selection,
+// change the release choice, submit for review or change any TestFlight membership.
+async function selectReleaseBuild(api, proof) {
+  const {appleBuildId, appId, bundleId, version, build} = proof;
+  const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+  if (appId!=='6825120444' || bundleId!=='com.smartelearning.satslegends' || version!=='1.0' ||
+      !uuid.test(appleBuildId) || !/^\d{1,4}\.\d{1,2}\.\d{1,2}$/.test(build) ||
+      proof.candidateSha256!=='f2ad9425a577579726ee07987bf75ee504026b2e301f50d49ca8e1c13618cf49' ||
+      proof.standardAccess!==true || proof.internalTestingOnly!==false ||
+      proof.signedIPAVerified!==true || proof.uploadCommandSucceeded!==true ||
+      proof.processingState!=='VALID') throw Error('Missing verified release evidence.');
+  const response = await api(`/v1/builds/${appleBuildId}?include=app,preReleaseVersion`);
+  const binary = response.data;
+  const app = response.included?.find(x=>x.type==='apps' && x.id===appId);
+  const train = response.included?.find(x=>x.type==='preReleaseVersions' &&
+    x.id===binary?.relationships?.preReleaseVersion?.data?.id);
+  if (app?.attributes?.bundleId!==bundleId || binary?.relationships?.app?.data?.id!==appId ||
+      binary.type!=='builds' || binary.id!==appleBuildId || binary.attributes?.version!==build ||
+      train?.attributes?.platform!=='IOS' || train.attributes.version!==version)
+    throw Error('Unexpected Apple app, build or version.');
+  const info = binary.attributes;
+  if (info.processingState!=='VALID' || info.expired!==false ||
+      info.buildAudienceType!=='APP_STORE_ELIGIBLE' || info.usesNonExemptEncryption!==false ||
+      !/^16\.4(?:\.0)?$/.test(info.minOsVersion)) throw Error('Review build eligibility, minimum OS and export information in App Store Connect.');
+  const versions = await api(`/v1/apps/${appId}/appStoreVersions?limit=200`);
+  const match = versions.data.filter(x=>x.type==='appStoreVersions' &&
+    x.attributes?.platform==='IOS' && x.attributes.versionString===version);
+  if (versions.links?.next || match.length!==1 || !uuid.test(match[0].id)) throw Error('Expected one iOS 1.0 record.');
+  const v = match[0].attributes;
+  if ((v.appVersionState ?? v.appStoreState)!=='PREPARE_FOR_SUBMISSION') throw Error('Expected a version still in preparation.');
+  const link = `/v1/appStoreVersions/${match[0].id}/relationships/build`;
+  const target = {type:'builds',id:appleBuildId};
+  const selected = data => data?.type===target.type && data.id===target.id;
+  const before = await api(link);
+  if (selected(before?.data)) return 'already-selected';
+  if (before?.data!==null) throw Error('Build selection is occupied or could not be read. Nothing replaced.');
+  // PATCH only a blank build relationship. A failed response is never retried as another write.
+  await api(link,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:target})});
+  if (!selected((await api(link))?.data)) throw Error('Apple has not confirmed the selection. Verify before retrying.');
+  return 'selected-and-verified';
+}
+
 async function hash(path) {
   const digest = createHash('sha256');
   for await (const chunk of createReadStream(path)) digest.update(chunk);
   return digest.digest('hex');
 }
 const plist = (path,key) => run('plutil',['-extract',key,'raw','-o','-',path]);
-const requiredSdk = '27.2';
+const requiredSdk = '26.5';
 const result = {app:'Matharia',appId:IOS_APP_ID,bundleId:IOS_BUNDLE_ID,minimumIOS:'16.4',
   candidateSha256:release.sha256,sourceGitHead:release.sourceGitHead,ciCommit:process.env.GITHUB_SHA,
   ciRun:process.env.GITHUB_RUN_ID,createdAt:new Date().toISOString(),scope:mode.slice(2)};
@@ -322,6 +364,18 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     }
     result.processingState ||= 'PENDING';
     // App Store release preparation only. Leave all TestFlight groups and review submissions unchanged.
+    if (result.processingState==='VALID') {
+      try {
+        result.draftBuildSelection = await selectReleaseBuild(apple,result);
+        console.log('App Store Connect iOS 1.0 build selection: '+result.draftBuildSelection+'.');
+      } catch (error) {
+        // The upload has succeeded. Never re-upload a binary to fix an Apple form.
+        result.draftBuildSelection='verify-in-app-store-connect';
+        const reason = /^(?:Apple record check failed|Missing verified release evidence|Review build eligibility|Expected one iOS|Unexpected Apple app|Expected a version|Build selection is occupied|Apple has not confirmed)/.test(error.message) ? error.message : 'Unable to confirm the selection with Apple.';
+        console.warn('iOS 1.0 build selection: '+reason);
+      }
+      save();
+    }
     console.log(`Uploaded ${version} (${build}). Apple processing: ${result.processingState}.`);
   }
   result.success = true; save();
