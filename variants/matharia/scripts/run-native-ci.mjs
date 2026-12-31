@@ -77,6 +77,49 @@ async function selectReleaseBuild(api, proof) {
   return 'selected-and-verified';
 }
 
+
+// Only the disposable runner's Matharia simulator is inspected. Keep termination
+// reasons and symbols, never the full system log, environment or raw crash files.
+function launchDiagnostics(device,kind,pid) {
+  const report = {kind,pid,crashes:[],events:[]};
+  const home=process.env.HOME;
+  const redact=x=>String(x||'').replace(/(?:https?|file):\S+|\b[\w.-]+@\S+|[A-Za-z0-9+/=_-]{40,}/g,'[omitted]').slice(0,560);
+  const inspect=dir=>{
+    if (!existsSync(dir)) return;
+    for (const file of readdirSync(dir).filter(n=>/^App[-_].*\.ips$/.test(n)).sort().slice(-7)) {
+      try {
+        const raw=readFileSync(join(dir,file),'utf8');
+        const d=JSON.parse(raw.slice(raw.indexOf('\n')+1));
+        if(d.procName!=='App' || d.bundleInfo?.CFBundleIdentifier!==IOS_BUNDLE_ID || (pid && String(d.pid)!==String(pid)))continue;
+        const reasons=d.termination?.reasons||[];
+        const thread=d.threads?.find(t=>t.triggered)??d.threads?.[d.faultingThread??0];
+        const summary={pid:d.pid,exception:d.exception?.type,signal:d.exception?.signal,
+          namespace:d.termination?.namespace,code:d.termination?.code,
+          reason:[d.termination?.indicator,...reasons].filter(Boolean).map(redact).slice(0,5),
+          main:d.threads?.[0]?.frames?.slice(0,36).map(f=>redact(f.symbol||d.usedImages?.[f.imageIndex]?.name)),
+          fault:thread?.frames?.slice(0,15).map(f=>redact(f.symbol||d.usedImages?.[f.imageIndex]?.name))};
+        report.crashes.push(summary);
+        console.log(kind+' app exit: '+JSON.stringify({exception:summary.exception,code:summary.code,reason:summary.reason}).slice(0,600));
+      }catch{}
+    }
+  };
+  try {
+    const predicate='(process == "SpringBoard" OR process == "runningboardd" OR process == "ReportCrash" OR process == "watchdogd" OR process == "frontboardd") AND (eventMessage CONTAINS[c] "'+IOS_BUNDLE_ID+'" OR eventMessage CONTAINS "App['+(pid||'?')+']")';
+    const logs=spawnSync('xcrun',['simctl','spawn',device.udid,'log','show','--last','6m','--style','compact','--predicate',predicate],
+      {encoding:'utf8',timeout:70000,maxBuffer:10*1024*1024,killSignal:'SIGKILL'});
+    report.events=(logs.stdout||'').split('\n').filter(l=>
+      /termination|exited|watchdog|exception|crash|launch failed|process died|0x8badf00d|jetsam|failure|kill|signal/i.test(l)
+      && !/secret|token|cookie|authorization|password|keychain/i.test(l)).slice(-28).map(redact);
+    if(logs.error)report.logStatus=logs.error.code;
+  }catch{}
+  try {
+    inspect(join(home,'Library/Logs/DiagnosticReports'));
+    inspect(join(home,'Library/Developer/CoreSimulator/Devices',device.udid,'data/Library/Logs/CrashReporter'));
+  }catch{}
+  writeFileSync(join(out,kind+'-diagnostics.json'),JSON.stringify(report,null,2)+'\n');
+  console.log(kind+' exit diagnostics: '+report.crashes.length+' matching incidents, '+report.events.length+' filtered system events.');
+}
+
 async function hash(path) {
   const digest = createHash('sha256');
   for await (const chunk of createReadStream(path)) digest.update(chunk);
@@ -161,50 +204,70 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         ?? family[0];
       if (!device) throw Error(`No ${kind} simulator is available.`);
       const ownBoot = device.state !== 'Booted';
-      let appLaunched = false;
+      let appLaunched = false, pid;
       const sim = (stage,args,timeout) => {
         console.log(`${kind}: ${stage} (${device.name}; timeout ${timeout/1000}s).`);
         result.simulatorStage = {kind,name:device.name,stage,startedAt:new Date().toISOString()}; save();
         return run('xcrun',['simctl',...args],{timeout});
       };
+      const wait=ms=>new Promise(done=>setTimeout(done,ms));
+      const stillAlive=()=>{
+        const live=spawnSync('ps',['-p',pid,'-o','comm='],{encoding:'utf8',timeout:15000});
+        return live.status===0 && live.stdout.includes('App.app/App');
+      };
       try {
         if (ownBoot) sim('boot',['boot',device.udid],480000);
         sim('wait for boot',['bootstatus',device.udid,'-b'],720000);
+        // A fresh virtual device is still initialising WebKit and the compositor
+        // at bootstatus. Start the system browser, without loading a URL, before
+        // installing the app for its first launch. No app data is pre-populated.
+        try {
+          sim('initialise the simulator browser',['launch',device.udid,'com.apple.mobilesafari'],140000);
+          await wait(20000);
+          sim('close the simulator browser',['terminate',device.udid,'com.apple.mobilesafari'],65000);
+        }catch{console.warn(kind+': system browser warm-up unavailable. Normal app checks still required.');}
+        try {sim('initialise screenshot service',['io',device.udid,'screenshot',join(work,kind+'-system.png')],80000);}catch{}
         sim('install',['install',device.udid,app],300000);
-        const launched = sim('launch',['launch',`--stdout=${join(out,kind+'-stdout.log')}`,`--stderr=${join(out,kind+'-stderr.log')}`,device.udid,IOS_BUNDLE_ID],180000);
-        const pid = launched.match(/:\s*(\d+)\s*$/)?.[1];
+        await wait(15000);
+        const launched = sim('launch', ['launch',`--stdout=${join(out,kind+'-stdout.log')}`,`--stderr=${join(out,kind+'-stderr.log')}`,device.udid,IOS_BUNDLE_ID],180000);
+        pid = launched.match(/:\s*(\d+)\s*$/)?.[1];
         if (!pid) throw Error(`No ${kind} launch PID.`);
         appLaunched = true;
-        await new Promise(done=>setTimeout(done,15000));
-        const processName = run('ps',['-p',pid,'-o','comm='],{timeout:15000});
-        if (!processName.includes('App.app/App')) throw Error(`${kind} app did not survive launch.`);
-        result.devices.push({name:device.name,kind,processSurvived:true});
-        save(); console.log(`${kind}: app installed and survived launch.`);
-        try {sim('screenshot',['io',device.udid,'screenshot',join(out,kind.toLowerCase()+'-native-launch.png')],45000);}
-        catch(error) {
-          (result.simulatorScreenshotWarnings ||= []).push({kind,name:device.name,error:error.message}); save();
-          console.warn(`${kind}: simulator screenshot unavailable. App process survival has already been verified.`);
-        }
+        const start=Date.now();
+        result.simulatorStage.stage='post-launch survival';save();
+        await wait(20000);
+        if(!stillAlive()) throw Error(kind+' exited during startup.');
+        const shot=join(out,kind.toLowerCase()+'-native-launch.png');
+        sim('capture app after launch',['io',device.udid,'screenshot',shot],120000);
+        if (readFileSync(shot).length<10000) throw Error(kind+' simulator screenshot unavailable.');
+        await wait(Math.max(5000,45000-(Date.now()-start)));
+        if(!stillAlive()) throw Error(kind+' exited during screenshot or stability check.');
+        const survivalSeconds=Math.floor((Date.now()-start)/1000);
+        result.devices.push({name:device.name,kind,processSurvived:true,survivalSeconds,screenshotSha256:await hash(shot)});
+        save();console.log(kind+': app installed and survived launch, screenshot and '+survivalSeconds+'s stability check.');
       } catch(error) {
-        result.simulatorFailure = {...result.simulatorStage,error:error.message}; save();
-        throw error;
+        const failure = {...result.simulatorStage,error:error.message};
+        (result.simulatorFailures ||= []).push(failure); save();
+        console.error(kind+': '+error.message);
+        launchDiagnostics(device,kind,pid);
       } finally {
         if (ownBoot) {
-          if (appLaunched) {
+          if (appLaunched && stillAlive()) {
             try {sim('terminate app',['terminate',device.udid,IOS_BUNDLE_ID],60000);}
             catch(error) {
-              (result.simulatorCleanupWarnings ||= []).push({kind,name:device.name,error:error.message}); save();
-              console.warn(`${kind}: app termination failed; attempting simulator shutdown.`);
+              (result.simulatorCleanupWarnings ||= []).push({kind,name:device.name,error:error.message});save();
             }
           }
           try {sim('shutdown',['shutdown',device.udid],90000);}
           catch(error) {
-            (result.simulatorCleanupWarnings ||= []).push({kind,name:device.name,error:error.message}); save();
-            console.warn(`${kind}: simulator cleanup failed or timed out; validation results are retained.`);
+            (result.simulatorCleanupWarnings ||= []).push({kind,name:device.name,error:error.message});save();
+            console.warn(kind+': simulator cleanup failed or timed out.');
           }
         }
       }
     }
+    if (result.simulatorFailures?.length || result.devices.length!==2)
+      throw Error('Both simulator installs, post-screenshot process checks and at least 45 seconds of stability are required.');
     result.nativeCompiled = true;
     result.nativeInstallAndLaunchVerified = true;
     result.nativeGameplayVerified = false;
