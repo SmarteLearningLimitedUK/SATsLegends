@@ -1,11 +1,11 @@
 {
-  "tag": "matharia-ci-20261231-appstore-429146d557",
+  "tag": "matharia-ci-20261231-appstore-022915fae3",
   "asset": "matharia-mac-testflight-candidate.zip",
-  "sha256": "f2ad9425a577579726ee07987bf75ee504026b2e301f50d49ca8e1c13618cf49",
+  "sha256": "139dddc62c17ed3dd2c495e40002347eb87f5d026431f82e301b229bf068d694",
   "bundleId": "com.smartelearning.satslegends",
   "minimumIOS": "16.4",
   "sourceGitHead": "4369e4cffd58739cfeb17ecf7c3aa6f6803d0453",
   "internalTestingOnly": false,
   "closedBetaOnly": false,
-  "sourceFingerprint": "429146d5577c5fcbc5628b5cfaaa4044079942e430a7060f48add5e03aef7bf1"
+  "sourceFingerprint": "022915fae3534172387311192ed15fa631bb9fbcdce1fb2d3a260a0c233df51e"
 }
