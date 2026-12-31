@@ -6,6 +6,23 @@ import {resolve, join} from 'node:path';
 import {IOS_APP_ID, IOS_BUNDLE_ID, IOS_TEAM_ID, NATIVE_PROJECT, signingConfiguration, connectToken, nextBuild, exportOptions} from './ios-testflight-config.mjs';
 import {subscriptionConfiguration, verifyLiveSubscriptions} from './subscription-config.mjs';
 
+// Apply the project entitlement only to the disposable archive. Distribution
+// must be signed by Apple for this team and the exported app must still carry it.
+function checkAppleEntitlements(signed, team, bundle) {
+  const grants = signed?.['com.apple.developer.applesignin'];
+  return {
+    appleSignIn: Array.isArray(grants) && grants.length===1 && grants[0]==='Default',
+    appIdentifier: signed?.['application-identifier']===team+'.'+bundle,
+    teamIdentifier: signed?.['com.apple.developer.team-identifier']===team,
+    nonDebuggable: (signed?.['get-task-allow']??false)===false
+  };
+}
+function expectedAppleSignIn(request) {
+  const grants = request?.['com.apple.developer.applesignin'];
+  return Array.isArray(grants) && grants.length===1 && grants[0]==='Default' &&
+    Object.keys(request).length===1;
+}
+
 const mode = process.argv[2];
 if (process.argv.length !== 3 || !['--simulator','--upload'].includes(mode)) throw Error('Use --simulator or --upload.');
 if (process.platform !== 'darwin') throw Error('Native compilation requires the macOS runner.');
@@ -315,8 +332,14 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         if (readFileSync(shot).length<10000) throw Error(kind+' simulator screenshot unavailable.');
         await wait(Math.max(5000,45000-(Date.now()-start)));
         if(!stillAlive()) throw Error(kind+' exited during screenshot or stability check.');
+        // Intro playback and model loading can outlast the first screenshot
+        // on the hosted simulator. Preserve both frames for visual inspection.
+        await wait(Math.max(6000,78000-(Date.now()-start)));
+        const settled=join(out,kind.toLowerCase()+'-native-settled.png');
+        sim('capture after intro',['io',device.udid,'screenshot',settled],90000);
+        if (readFileSync(settled).length<10000 || !stillAlive()) throw Error(kind+' did not survive the second screenshot.');
         const survivalSeconds=Math.floor((Date.now()-start)/1000);
-        result.devices.push({name:device.name,kind,processSurvived:true,survivalSeconds,screenshotSha256:await hash(shot)});
+        result.devices.push({name:device.name,kind,processSurvived:true,survivalSeconds,screenshotSha256:await hash(shot),settledSha256:await hash(settled)});
         save();console.log(kind+': app installed and survived launch, screenshot and '+survivalSeconds+'s stability check.');
       } catch(error) {
         const failure = {...result.simulatorStage,error:error.message};
@@ -430,6 +453,28 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       console.log('Development profile unavailable on the runner. Trying automatic signing at distribution export.');
       archive=join(work,'MathariaExport.xcarchive');
       archiveRelease('NO');
+      // Unsigned archives have no signature from which Xcode can inherit
+      // Sign in with Apple. Stage only this project's requested entitlement.
+      // The local signature is temporary and is never eligible for upload.
+      const requested=join(nativeRoot,NATIVE_PROJECT,'..','App','App.entitlements');
+      const grants=JSON.parse(run('plutil',['-convert','json','-o','-',requested]));
+      if(!expectedAppleSignIn(grants)) throw Error('Unexpected capabilities in the app entitlement file.');
+      const archiveApp=join(archive,'Products/Applications/App.app');
+      const frameworks=join(archiveApp,'Frameworks');
+      if (existsSync(frameworks)) {
+        for (const name of readdirSync(frameworks)) {
+          if (!/\.(?:framework|dylib)$/.test(name)) continue;
+          run('codesign',['--force','--sign','-','--timestamp=none',join(frameworks,name)]);
+        }
+      }
+      run('codesign',['--force','--sign','-','--timestamp=none','--generate-entitlement-der','--entitlements',requested,archiveApp]);
+      const archivedGrants=join(work,'archive-entitlements.plist');
+      run('codesign',['-d','--entitlements',archivedGrants,'--xml',archiveApp]);
+      if (!expectedAppleSignIn(JSON.parse(run('plutil',['-convert','json','-o','-',archivedGrants])))) {
+        throw Error('The temporary archive failed to preserve the Sign in with Apple entitlement.');
+      }
+      result.archiveAppleEntitlementVerified=true;
+      console.log('Verified Sign in with Apple on the temporary archive. Apple distribution signing is still required.');
       result.archiveSigning='automatic-at-export';
     }
     save();
@@ -463,8 +508,15 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     const entFile=join(work,'signed-entitlements.plist');
     run('codesign',['-d','--entitlements',entFile,'--xml',exportedApp]);
     const signed = JSON.parse(run('plutil',['-convert','json','-o','-',entFile]));
-    if (signed['com.apple.developer.applesignin']?.[0] !== 'Default' ||
-        signed['application-identifier'] !== IOS_TEAM_ID+'.'+IOS_BUNDLE_ID || signed['get-task-allow'] === true) throw Error('Unexpected signing or missing Sign in with Apple entitlement.');
+    result.signedEntitlementChecks=checkAppleEntitlements(signed,IOS_TEAM_ID,IOS_BUNDLE_ID);
+    save();
+    const failed=Object.entries(result.signedEntitlementChecks).filter(([,passed])=>!passed).map(([key])=>key);
+    if (failed.length) throw Error('Exported distribution entitlement checks failed: '+failed.join(', ')+'.');
+    // Reject temporary or developer-local signatures, including any copy of
+    // the ad hoc archive. Require an Apple-issued signature on the final IPA.
+    run('codesign',['--verify','--strict','-R=anchor apple generic',exportedApp],{log:'distribution.log'});
+    result.appleIssuedSignatureVerified=true;
+    console.log('Verified Apple distribution signature, team, app identifier and Sign in with Apple on the exported IPA.');
     result.signInWithApple = true;
     save();
     const privacy=join(exportedApp,'PrivacyInfo.xcprivacy');
