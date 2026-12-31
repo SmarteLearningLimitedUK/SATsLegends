@@ -271,6 +271,13 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       if (plist(ipaInfo,key) !== expected) throw Error(`Exported IPA ${key} mismatch.`);
     }
     result.signedIPASdk = plist(ipaInfo,'DTSDKName');
+    const shippedInfo = JSON.parse(run('plutil',['-convert','json','-o','-',ipaInfo]));
+    if (shippedInfo.ITSAppUsesNonExemptEncryption !== false ||
+        shippedInfo.CFBundleDisplayName !== 'Matharia' ||
+        shippedInfo.MathariaSubscriptionProductIDs?.length !== subscriptions.products.length) {
+      throw Error('Signed app metadata differs from the approved release inputs.');
+    }
+    result.releaseInfoVerified = true;
     run('codesign',['--verify','--strict',exportedApp],{log:'codesign.log'});
     const entFile=join(work,'signed-entitlements.plist');
     run('codesign',['-d','--entitlements',entFile,'--xml',exportedApp]);
@@ -286,6 +293,10 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     if (pd.NSPrivacyTracking!==false || pd.NSPrivacyCollectedDataTypes.length!==categories.length ||
         !categories.every(type=>pd.NSPrivacyCollectedDataTypes.some(entry=>entry.NSPrivacyCollectedDataType==='NSPrivacyCollectedDataType'+type && entry.NSPrivacyCollectedDataTypeLinked===true && entry.NSPrivacyCollectedDataTypeTracking===false)) ||
         !pd.NSPrivacyAccessedAPITypes.some(entry=>entry.NSPrivacyAccessedAPIType==='NSPrivacyAccessedAPICategorySystemBootTime' && entry.NSPrivacyAccessedAPITypeReasons.includes('35F9.1'))) throw Error('Privacy manifest mismatch.');
+    if (pd.NSPrivacyTrackingDomains?.length !== 0 || !pd.NSPrivacyCollectedDataTypes.every(entry =>
+      entry.NSPrivacyCollectedDataTypePurposes?.length === 1 &&
+      entry.NSPrivacyCollectedDataTypePurposes[0] === 'NSPrivacyCollectedDataTypePurposeAppFunctionality'
+    )) throw Error('Signed privacy purposes or tracking domains differ from the release questionnaire.');
     result.privacyManifestVerified = true;
     for(const [idx,sub] of subscriptions.products.entries())if(plist(ipaInfo,'MathariaSubscriptionProductIDs.'+idx)!==sub.id)throw Error('Unexpected product in signed IPA.');
     for(const [relative,expected] of webFiles) {
