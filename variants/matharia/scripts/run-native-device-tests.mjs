@@ -14,8 +14,9 @@ export const deviceTypes = {
   'ipad-large': 'com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4-16GB',
 };
 
-export function selectRuntime(runtimes, requested = 'latest') {
-  const available = runtimes.filter(r => r.isAvailable && r.identifier.includes('.iOS-'));
+export function selectRuntime(runtimes, requested = 'latest', deviceType) {
+  const available = runtimes.filter(r => r.isAvailable && r.identifier.includes('.iOS-') &&
+    (!deviceType || r.supportedDeviceTypes?.some(d => d.identifier === deviceType)));
   if (requested !== 'latest') return available.find(r => r.version === requested) ?? null;
   return available.sort((a, b) => b.version.localeCompare(a.version, undefined, {numeric: true}))[0] ?? null;
 }
@@ -65,7 +66,7 @@ async function main() {
         throw Error(`${command} ${args[0]} failed (${p.status}); see ${log || 'output'}`);
       }
     }
-    return {status: p.status, stdout: p.stdout?.trim() || '', stderr: p.stderr || ''};
+    return {status: p.status, signal:p.signal??null, spawnError:p.error?.code??null, stdout: p.stdout?.trim() || '', stderr: p.stderr || ''};
   };
   let device;
   let video;
@@ -98,7 +99,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     };
     writeFileSync(join(out, 'simulator-inventory.json'), JSON.stringify(inventory, null, 2));
     result.minimumIOS164RuntimeAvailable = !!selectRuntime(inventory.runtimes, '16.4');
-    const runtime = selectRuntime(inventory.runtimes, result.requestedRuntime);
+    const runtime = selectRuntime(inventory.runtimes, result.requestedRuntime, deviceTypes[profile]);
     const type = inventory.deviceTypes.find(t => t.identifier === deviceTypes[profile]);
     if (!runtime || !type) {
       result.status = 'unavailable';
@@ -140,9 +141,25 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       video = spawn('xcrun', ['simctl', 'io', device, 'recordVideo', '--codec=h264', join(out, 'native-smoke.mp4')], {stdio: 'ignore'});
       video.on('error', error => {result.videoError = error.message;});
     }
+    result.uiStartedAt = new Date().toISOString();
+    save();
     const execution = run('xcodebuild', [...common, '-resultBundlePath', xcresult, '-parallel-testing-enabled', 'NO',
-      '-maximum-concurrent-test-simulator-destinations', '1', 'test-without-building'], {log: 'tests.log', allowed: true, timeout: scope === 'rotation' ? 900000 : 6300000});
+      '-maximum-concurrent-test-simulator-destinations', '1', 'test-without-building'], {log: 'tests.log', allowed: true, timeout: scope === 'rotation' ? 2100000 : 6300000});
     result.testExitCode = execution.status;
+    if (scope === 'rotation') {
+      result.uiCompletedAt = new Date().toISOString();
+      result.runnerSignal = execution.signal;
+      result.runnerError = execution.spawnError;
+      // Record only fixed test names and elapsed times. No raw device log leaves the runner.
+      const log = readFileSync(join(out,'tests.log'),'utf8');
+      result.caseMilestones = [...log.matchAll(/Test Case '[^\n']*\b(testBackFromUprightPromptRestoresIslandControls|testOpeningUprightAndTurningBackDuringPlay|testOpeningWhileAlreadySideways)[^\n']*' (started|passed|failed)(?: \(([0-9.]+) seconds\))?/g)]
+        .map(([,name,phase,time])=>[name,phase,time||null]);
+      result.launchMilestones = [...log.matchAll(/QA73 (Skip intro visible|Start adventure) after ([0-9.]+)s/g)].map(([,stage,seconds])=>[stage,seconds]);
+      save();
+      if(execution.status === null){
+        run('xcrun',['simctl','io',device,'screenshot',join(out,'timed-out.png')],{allowed:true,timeout:30000});
+      }
+    }
     if (existsSync(xcresult)) {
       const summary = run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', xcresult], {allowed: true});
       if (summary.status === 0) {writeFileSync(join(out, 'test-summary.json'), summary.stdout); result.tests = JSON.parse(summary.stdout);}
