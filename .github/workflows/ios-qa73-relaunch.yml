@@ -1,0 +1,117 @@
+name: Matharia QA73 release cold starts on iPhone 13 mini
+
+on:
+  push:
+    branches: ['codex/qa73-native-relaunch-20270102']
+    paths:
+      - '.github/workflows/ios-qa73-relaunch.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa73-relaunch
+  cancel-in-progress: false
+
+jobs:
+  relaunch:
+    if: github.repository == 'SmarteLearningLimitedUK/SATsLegends' && github.ref == 'refs/heads/codex/qa73-native-relaunch-20270102' && github.event_name == 'push' && !github.event.deleted && !github.event.forced
+    runs-on: xcode-27
+    timeout-minutes: 40
+    # Only the download step receives a token. GitHub requires push access to read the private draft.
+    permissions:
+      contents: write
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      QA_DEVICE: mini
+      QA_SCOPE: relaunch
+      QA_IOS: '27.2'
+      QA_CANDIDATE_MANIFEST: variants/matharia/release/candidate.json
+      CANDIDATE_TAG: matharia-ci-20270102-appstore-a528ef07f9
+      CANDIDATE_SHA256: 285fd85f5ab307484d91dda036398f0b2a57cceb9f69bb8b8e85e0cef07a1b8a
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            variants/matharia/scripts
+            variants/matharia/release
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Check the pinned QA73 candidate and iPhone 13 mini runtime
+        run: |
+          set -euo pipefail
+          test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = "$QA_IOS"
+          node --input-type=module <<'NODE'
+          import { deviceTypes, selectRuntime } from './variants/matharia/scripts/check-relaunch.mjs';
+          import { readFileSync } from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+          import assert from 'node:assert/strict';
+          const env = process.env;
+          const pin = JSON.parse(readFileSync(env.QA_CANDIDATE_MANIFEST, 'utf8'));
+          assert.equal(pin.tag, env.CANDIDATE_TAG);
+          assert.equal(pin.sha256, env.CANDIDATE_SHA256);
+          assert.equal(pin.sourceFingerprint, 'a528ef07f9244f0bc210c55fe8cba23d0b20ce20b6c4e433cad056be34d20d7d');
+          const inventory = what => JSON.parse(execFileSync('xcrun', ['simctl', 'list', what, '--json'], { encoding: 'utf8', maxBuffer: 16*1024*1024 }));
+          const runtime = selectRuntime(inventory('runtimes').runtimes, env.QA_IOS, deviceTypes[env.QA_DEVICE]);
+          assert(runtime, 'Required simulator runtime missing');
+          const devices = inventory('devicetypes').devicetypes;
+          assert.equal(pin.internalTestingOnly, false);
+          assert.equal(pin.closedBetaOnly, false);
+          assert.equal(pin.asset, 'matharia-mac-testflight-candidate.zip');
+          const mini = 'com.apple.CoreSimulator.SimDeviceType.iPhone-13-mini';
+          assert.equal(deviceTypes[env.QA_DEVICE], mini);
+          assert(devices.some(d => d.identifier === mini));
+          assert(runtime.supportedDeviceTypes.some(d => d.identifier === mini));
+          console.log('Selected',runtime.identifier,mini);
+          NODE
+      - name: Read only the existing unpublished QA73 archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh release view "$CANDIDATE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          gh release download "$CANDIDATE_TAG" -R "$GITHUB_REPOSITORY" --pattern matharia-mac-testflight-candidate.zip --dir "$RUNNER_TEMP/matharia-download"
+      - name: Check three cold launches of the same installed app without XCTest
+        env:
+          CANDIDATE_ZIP: ${{ runner.temp }}/matharia-download/matharia-mac-testflight-candidate.zip
+        run: |
+          set -euo pipefail
+          node variants/matharia/scripts/check-relaunch.mjs
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const env = process.env;
+          const dir = './qa-artifacts/native-device-qa/' + env.QA_DEVICE;
+          const r = require(dir + '/result.json');
+          assert.equal(r.candidateSha256, env.CANDIDATE_SHA256);
+          assert.equal(r.ciCommit, env.GITHUB_SHA);
+          assert.equal(r.ciRun, env.GITHUB_RUN_ID);
+          assert.equal(r.status, 'passed');
+          assert.equal(r.scope, 'relaunch');
+          assert.equal(r.physicalDeviceVerified, false);
+          assert.equal(r.profile, 'mini');
+          assert.equal(r.configuration,'Release');
+          assert.equal(r.runtime.version, env.QA_IOS);
+          assert(r.runtime.supportedDeviceTypes.some(d => d.identifier === r.device.identifier));
+          assert.equal(r.device.identifier, 'com.apple.CoreSimulator.SimDeviceType.iPhone-13-mini');
+          assert.equal(r.simulatorAdHocSignatureVerified, true);
+          assert.equal(r.verifiedWebFiles, 1019);
+          assert.equal(r.restarts.length,3);
+          r.restarts.forEach((item,idx)=>{
+            assert.equal(item.attempt,idx+1);
+            assert.equal(item.alive,true);
+            assert(item.frames.some(f=>f.bytes >= 260000 && /^[0-9a-f]{64}$/.test(f.sha256) && f.seconds>0));
+          });
+          NODE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: qa73-relaunch-iphone13mini
+          path: |
+            qa-artifacts/native-device-qa/*/result.json
+            qa-artifacts/native-device-qa/*/simulator-inventory.json
+            qa-artifacts/native-device-qa/*/screenshots/
+            !qa-artifacts/native-device-qa/*/screenshots/*.mp4
+          retention-days: 7
+          if-no-files-found: error
