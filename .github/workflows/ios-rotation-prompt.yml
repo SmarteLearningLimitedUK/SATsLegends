@@ -1,8 +1,8 @@
-name: Matharia QA73 cold launch and simulator rotation
+name: Matharia QA73 first player and saved guest rotation
 
 on:
   push:
-    branches: ['codex/native-rotation-qa73-20270102']
+    branches: ['codex/qa73-native-guest-20270102']
     paths:
       - '.github/workflows/ios-rotation-prompt.yml'
 
@@ -10,14 +10,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: qa73-rotation
+  group: qa73-guest-rotation
   cancel-in-progress: false
 
 jobs:
   rotation:
-    if: github.repository == 'SmarteLearningLimitedUK/SATsLegends' && github.ref == 'refs/heads/codex/native-rotation-qa73-20270102' && github.event_name == 'push' && !github.event.deleted && !github.event.forced
+    if: github.repository == 'SmarteLearningLimitedUK/SATsLegends' && github.ref == 'refs/heads/codex/qa73-native-guest-20270102' && github.event_name == 'push' && !github.event.deleted && !github.event.forced
     runs-on: xcode-27
-    timeout-minutes: 35
+    timeout-minutes: 40
     # Only the download step receives a token. GitHub requires push access to read the private draft.
     permissions:
       contents: write
@@ -77,7 +77,7 @@ jobs:
           set -euo pipefail
           test "$(gh release view "$CANDIDATE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           gh release download "$CANDIDATE_TAG" -R "$GITHUB_REPOSITORY" --pattern matharia-mac-testflight-candidate.zip --dir "$RUNNER_TEMP/matharia-download"
-      - name: Check unassisted launch before testing Number Line Ninja practice rotation
+      - name: Choose a hero, start free practice, turn, return and resume using only the real UI
         env:
           CANDIDATE_ZIP: ${{ runner.temp }}/matharia-download/matharia-mac-testflight-candidate.zip
         run: |
@@ -107,11 +107,12 @@ jobs:
           const captures = dir + '/screenshots';
           const images = fs.readdirSync(captures, { recursive: true }).filter(x => /\.(png|jpeg|jpg|heic)$/i.test(x));
           const named = [
+            'startup-welcome-painted', 'selection-new-hero', 'guest-world-map', 'guest-number-line-ninja',
             'startup-launched', 'startup-skip-visible', 'startup-welcome-ready', 'turn-device-back-to-island',
             'opening-upright-turn-device-prompt', 'sideways-game-ready', 'return-to-portrait-turn-device-prompt',
             'sideways-resumed-after-backgrounding', 'already-sideways-launch'
           ];
-          assert(images.length >= named.length, 'Expected nine XCTest screenshots for visual review');
+          assert(images.length >= named.length, 'Expected thirteen XCTest screenshots for visual review');
           const manifest = captures + '/manifest.json';
           const labels = images.join('\n') + (fs.existsSync(manifest) ? fs.readFileSync(manifest, 'utf8') : '');
           for (const name of named) assert(labels.includes(name), 'Missing screenshot metadata for ' + name);
@@ -119,12 +120,13 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: qa73-rotation-${{ matrix.family }}
+          name: qa73-guest-${{ matrix.family }}
           path: |
             qa-artifacts/native-device-qa/*/result.json
             qa-artifacts/native-device-qa/*/selected-cases.json
             qa-artifacts/native-device-qa/*/test-summary.json
             qa-artifacts/native-device-qa/*/simulator-inventory.json
             qa-artifacts/native-device-qa/*/screenshots/
+            !qa-artifacts/native-device-qa/*/screenshots/*.mp4
           retention-days: 7
           if-no-files-found: error
