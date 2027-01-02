@@ -1,0 +1,50 @@
+name: Matharia QA73 · link verified build to UK 1.0 draft
+
+on:
+  push:
+    branches: ['ios/testflight-upload-matharia-qa73-draft-20270102']
+    paths: ['.github/workflows/ios-qa73-draft.yml', 'variants/matharia/scripts/select-qa73-build.mjs']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ios-testflight-upload
+  cancel-in-progress: false
+
+jobs:
+  select-draft-build:
+    if: github.repository == 'SmarteLearningLimitedUK/SATsLegends' && github.ref == 'refs/heads/ios/testflight-upload-matharia-qa73-draft-20270102' && github.event_name == 'push' && github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == '1'
+    environment: ios-testflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            variants/matharia/scripts
+            variants/matharia/release
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Require the verified receipt from the original successful signing run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object variants/matharia/scripts/ios-testflight-config.mjs)" = 6a2d712c15fa7c7b7af6e2f98183435db03c1c4e
+          test "$(git hash-object variants/matharia/release/candidate.json)" = 0648736e37c31a372819239c29d173bd48229c0c
+          gh api repos/"$GITHUB_REPOSITORY"/actions/runs/53302161423 |
+            jq -e '.head_sha == "5a47d0cd1b9bf008138740a1cfcd6942b6624ded" and .conclusion == "success" and .run_attempt == 1' >/dev/null
+          gh run download 53302161423 -R "$GITHUB_REPOSITORY" --name qa73-upload-evidence --dir "$RUNNER_TEMP/proof"
+          test "$(sha256sum "$RUNNER_TEMP/proof/result.json" | cut -d' ' -f1)" = ea077369fc4e6fb7bfc1e4189faa4b43e7885e78ff403cea6b91f2594143d0bd
+      - name: Link only 101.88.1 to the 1.0 draft and confirm the selection
+        env:
+          APPLE_TEAM_ID: D8L3PZ8Y72
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_P8: ${{ secrets.ASC_PRIVATE_KEY_P8 }}
+        run: node variants/matharia/scripts/select-qa73-build.mjs
