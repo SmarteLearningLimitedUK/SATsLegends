@@ -2,7 +2,7 @@ name: Matharia QA73 local StoreKit on iPhone 13 mini
 
 on:
   push:
-    branches: ['codex/qa73-native-local-store-20270102']
+    branches: ['codex/qa73-native-local-store-b-20270102']
     paths:
       - '.github/workflows/ios-local-store.yml'
 
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   storekit:
-    if: github.repository == 'SmarteLearningLimitedUK/SATsLegends' && github.ref == 'refs/heads/codex/qa73-native-local-store-20270102' && github.event_name == 'push' && !github.event.deleted && !github.event.forced
+    if: github.repository == 'SmarteLearningLimitedUK/SATsLegends' && github.ref == 'refs/heads/codex/qa73-native-local-store-b-20270102' && github.event_name == 'push' && !github.event.deleted && !github.event.forced
     runs-on: xcode-27
     timeout-minutes: 40
     # Only the download step receives a token. GitHub requires push access to read the private draft.
@@ -44,7 +44,7 @@ jobs:
           set -euo pipefail
           test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = "$QA_IOS"
           node --input-type=module <<'NODE'
-          import { deviceTypes } from './variants/matharia/scripts/run-native-device-tests.mjs';
+          import { deviceTypes, selectRuntime } from './variants/matharia/scripts/run-native-device-tests.mjs';
           import { readFileSync } from 'node:fs';
           import { execFileSync } from 'node:child_process';
           import assert from 'node:assert/strict';
@@ -54,7 +54,7 @@ jobs:
           assert.equal(pin.sha256, env.CANDIDATE_SHA256);
           assert.equal(pin.sourceFingerprint, 'a528ef07f9244f0bc210c55fe8cba23d0b20ce20b6c4e433cad056be34d20d7d');
           const inventory = what => JSON.parse(execFileSync('xcrun', ['simctl', 'list', what, '--json'], { encoding: 'utf8', maxBuffer: 16*1024*1024 }));
-          const runtime = inventory('runtimes').runtimes.find(r => r.isAvailable && r.identifier.includes('.iOS-') && r.version === env.QA_IOS);
+          const runtime = selectRuntime(inventory('runtimes').runtimes, env.QA_IOS, deviceTypes[env.QA_DEVICE]);
           assert(runtime, 'Required simulator runtime missing');
           const devices = inventory('devicetypes').devicetypes;
           assert.equal(pin.internalTestingOnly, false);
@@ -63,7 +63,8 @@ jobs:
           const mini = 'com.apple.CoreSimulator.SimDeviceType.iPhone-13-mini';
           assert.equal(deviceTypes[env.QA_DEVICE], mini);
           assert(devices.some(d => d.identifier === mini));
-          if (Array.isArray(runtime.supportedDeviceTypes)) assert(runtime.supportedDeviceTypes.some(d => d.identifier === mini));
+          assert(runtime.supportedDeviceTypes.some(d => d.identifier === mini));
+          console.log('Selected',runtime.identifier,mini);
           NODE
       - name: Read only the existing unpublished QA73 archive
         env:
@@ -94,6 +95,7 @@ jobs:
           assert.equal(r.testExitCode, 0);
           assert.equal(r.expectedTests, 3);
           assert.equal(r.runtime.version, env.QA_IOS);
+          assert(r.runtime.supportedDeviceTypes.some(d => d.identifier === r.device.identifier));
           assert.equal(r.device.identifier, 'com.apple.CoreSimulator.SimDeviceType.iPhone-13-mini');
           assert.equal(r.simulatorAdHocSignatureVerified, true);
           assert.equal(r.verifiedWebFiles, 1019);

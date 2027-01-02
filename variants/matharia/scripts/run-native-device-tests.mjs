@@ -14,8 +14,9 @@ export const deviceTypes = {
   'ipad-large': 'com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4-16GB',
 };
 
-export function selectRuntime(runtimes, requested = 'latest') {
-  const available = runtimes.filter(r => r.isAvailable && r.identifier.includes('.iOS-'));
+export function selectRuntime(runtimes, requested = 'latest', deviceType) {
+  const available = runtimes.filter(r => r.isAvailable && r.identifier.includes('.iOS-') &&
+    (!deviceType || r.supportedDeviceTypes?.some(d => d.identifier === deviceType)));
   if (requested !== 'latest') return available.find(r => r.version === requested) ?? null;
   return available.sort((a, b) => b.version.localeCompare(a.version, undefined, {numeric: true}))[0] ?? null;
 }
@@ -105,7 +106,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     };
     writeFileSync(join(out, 'simulator-inventory.json'), JSON.stringify(inventory, null, 2));
     result.minimumIOS164RuntimeAvailable = !!selectRuntime(inventory.runtimes, '16.4');
-    const runtime = selectRuntime(inventory.runtimes, result.requestedRuntime);
+    const runtime = selectRuntime(inventory.runtimes, result.requestedRuntime, deviceTypes[profile]);
     const type = inventory.deviceTypes.find(t => t.identifier === deviceTypes[profile]);
     if (!runtime || !type) {
       result.status = 'unavailable';
