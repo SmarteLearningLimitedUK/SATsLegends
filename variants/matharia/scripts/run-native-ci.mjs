@@ -28,6 +28,13 @@ if (process.argv.length !== 3 || !['--simulator','--upload'].includes(mode)) thr
 if (process.platform !== 'darwin') throw Error('Native compilation requires the macOS runner.');
 const release = JSON.parse(readFileSync(new URL('../release/candidate.json', import.meta.url), 'utf8'));
 if (!/^[a-f0-9]{64}$/.test(release.sha256) || release.bundleId !== IOS_BUNDLE_ID || release.minimumIOS !== '16.4') throw Error('Invalid candidate manifest.');
+if (release.tag !== 'matharia-ci-20270102-appstore-a528ef07f9' || release.sha256 !== '285fd85f5ab307484d91dda036398f0b2a57cceb9f69bb8b8e85e0cef07a1b8a' ||
+    release.sourceFingerprint !== 'a528ef07f9244f0bc210c55fe8cba23d0b20ce20b6c4e433cad056be34d20d7d' ||
+    release.sourceGitHead !== '4369e4cffd58739cfeb17ecf7c3aa6f6803d0453' ||
+    release.asset !== 'matharia-mac-testflight-candidate.zip') throw Error('Expected the QA73 release snapshot.');
+if (mode === '--upload' && (process.env.GITHUB_REPOSITORY !== 'SmarteLearningLimitedUK/SATsLegends' ||
+    process.env.GITHUB_REF !== 'refs/heads/ios/testflight-upload-matharia-20270102-qa73' ||
+    process.env.GITHUB_EVENT_NAME !== 'push')) throw Error('Incorrect release ref.');
 const zipPath = resolve(process.env.CANDIDATE_ZIP || '');
 if (!process.env.CANDIDATE_ZIP || !existsSync(zipPath)) throw Error('Download the pinned candidate first.');
 const out = resolve('qa-artifacts/ios-matharia', mode.slice(2));
@@ -46,20 +53,20 @@ function run(command,args,{cwd=nativeRoot,log,timeout=1800000,env=process.env}={
     stdio:log?['ignore',fd,fd]:'pipe'});}
   finally {if (fd !== null) closeSync(fd);}
   if (result.error || result.status !== 0) {
-    if (log) console.error(readFileSync(join(logRoot,log),'utf8').split('\n').slice(-65).join('\n'));
-    else console.error((result.stderr || '').slice(-4000));
-    throw Error(`${command} ${args[0]} failed (${result.error?.code || `exit ${result.status}`}; timeout ${timeout/1000}s); inspect ${log || 'the step output'}.`);
+    // Raw build and signing output can include private source excerpts or signing paths.
+    // Report command and status only. The simulator stage records filtered diagnostics.
+    const status = result.error?.code || ('exit '+result.status);
+    throw Error(command+' failed ('+status+', '+(log || 'tool step')+', timeout '+timeout/1000+'s).');
   }
   return result.stdout?.trim() || '';
 }
-// Prepare the existing iOS draft using only this upload. Never replace another selection,
-// change the release choice, submit for review or change any TestFlight membership.
-async function selectReleaseBuild(api, proof) {
+// Read only. The owner selects the App Store build separately after processing.
+async function verifyUploadedBuild(api, proof) {
   const {appleBuildId, appId, bundleId, version, build} = proof;
   const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
   if (appId!=='6825120444' || bundleId!=='com.smartelearning.satslegends' || version!=='1.0' ||
       !uuid.test(appleBuildId) || !/^\d{1,4}\.\d{1,2}\.\d{1,2}$/.test(build) ||
-      proof.candidateSha256!=='9063d1a0eedd848ac908f10f8c52689e0c807fc443153849839ca0af23e46a3b' ||
+      proof.candidateSha256!==release.sha256 ||
       proof.standardAccess!==true || proof.internalTestingOnly!==false ||
       proof.signedIPAVerified!==true || proof.uploadCommandSucceeded!==true ||
       proof.processingState!=='VALID') throw Error('Missing verified release evidence.');
@@ -76,22 +83,7 @@ async function selectReleaseBuild(api, proof) {
   if (info.processingState!=='VALID' || info.expired!==false ||
       info.buildAudienceType!=='APP_STORE_ELIGIBLE' || info.usesNonExemptEncryption!==false ||
       !/^16\.4(?:\.0)?$/.test(info.minOsVersion)) throw Error('Review build eligibility, minimum OS and export information in App Store Connect.');
-  const versions = await api(`/v1/apps/${appId}/appStoreVersions?limit=200`);
-  const match = versions.data.filter(x=>x.type==='appStoreVersions' &&
-    x.attributes?.platform==='IOS' && x.attributes.versionString===version);
-  if (versions.links?.next || match.length!==1 || !uuid.test(match[0].id)) throw Error('Expected one iOS 1.0 record.');
-  const v = match[0].attributes;
-  if ((v.appVersionState ?? v.appStoreState)!=='PREPARE_FOR_SUBMISSION') throw Error('Expected a version still in preparation.');
-  const link = `/v1/appStoreVersions/${match[0].id}/relationships/build`;
-  const target = {type:'builds',id:appleBuildId};
-  const selected = data => data?.type===target.type && data.id===target.id;
-  const before = await api(link);
-  if (selected(before?.data)) return 'already-selected';
-  if (before?.data!==null) throw Error('Build selection is occupied or could not be read. Nothing replaced.');
-  // PATCH only a blank build relationship. A failed response is never retried as another write.
-  await api(link,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:target})});
-  if (!selected((await api(link))?.data)) throw Error('Apple has not confirmed the selection. Verify before retrying.');
-  return 'selected-and-verified';
+  return true;
 }
 
 
@@ -182,11 +174,14 @@ async function hash(path) {
   return digest.digest('hex');
 }
 const plist = (path,key) => run('plutil',['-extract',key,'raw','-o','-',path]);
-const requiredSdk = '26.5';
+const requiredSdk = '27.2';
 const result = {app:'Matharia',appId:IOS_APP_ID,bundleId:IOS_BUNDLE_ID,minimumIOS:'16.4',
   candidateSha256:release.sha256,sourceGitHead:release.sourceGitHead,ciCommit:process.env.GITHUB_SHA,
   ciRun:process.env.GITHUB_RUN_ID,createdAt:new Date().toISOString(),scope:mode.slice(2)};
-const save = () => writeFileSync(join(out,'result.json'),JSON.stringify(result,null,2)+'\n');
+const save = () => {
+  const {appleBuildId, appleAppName, ...publicResult} = result;
+  writeFileSync(join(out,'result.json'),JSON.stringify(publicResult,null,2)+'\n');
+};
 
 try {
   if (await hash(zipPath) !== release.sha256) throw Error('Candidate checksum mismatch.');
@@ -223,7 +218,10 @@ with zipfile.ZipFile(sys.argv[1]) as z:
   if (config.appId !== IOS_BUNDLE_ID || config.appName !== 'Matharia' || config.server?.url) throw Error('Candidate must contain the locally bundled Matharia app.');
   const publicRoot = join(nativeRoot,'variants/matharia/native/ios/App/App/public');
   const webFiles = Object.entries(candidate.webFiles);
-  if (webFiles.length < 500) throw Error('Candidate web manifest is incomplete.');
+  if (webFiles.length !== 1019 ||
+      candidate.webFiles['assets/index-CDWfxYnn.js'] !== 'ffc940c0808a76fa96b3db1ee47bc1336d88a37a009bab9f146657bf6681b7e8' ||
+      !readFileSync(join(publicRoot,'index.html'),'utf8').includes('assets/index-CDWfxYnn.js'))
+    throw Error('Candidate does not contain the verified QA73 web build.');
   for (const [relative,expected] of webFiles) {
     const file = resolve(publicRoot,relative);
     if (!file.startsWith(publicRoot+'/') || await hash(file) !== expected) throw Error(`Web asset failed verification: ${relative}`);
@@ -262,9 +260,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       // still require a real boot, installation, launch and live app process.
       const family = devices.filter(d=>d.isAvailable && d.name.startsWith(kind));
       const preferred = kind === 'iPad' ? 'iPad (A16)' : 'iPhone 17';
-      const device = family.find(d=>d.name===preferred)
-        ?? family.find(d=>!/(Max|13-inch|Pro)/.test(d.name))
-        ?? family[0];
+      const device = family.find(d=>d.name===preferred);
       if (!device) throw Error(`No ${kind} simulator is available.`);
       const ownBoot = device.state !== 'Booted';
       let appLaunched = false, pid;
@@ -419,6 +415,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     result.appleAppName = appleApp.attributes.name;
     let page = await apple(`/v1/builds?filter[app]=${IOS_APP_ID}&sort=-uploadedDate&limit=200&include=preReleaseVersion`);
     const latest = page.data?.[0], included = page.included || [];
+    if (latest?.attributes?.version !== '101.86.1')
+      throw Error('The latest Apple build changed. Check the previous upload before trying again.');
     const preRelease = included.find(item=>item.id===latest?.relationships?.preReleaseVersion?.data?.id && item.type==='preReleaseVersions');
     const version = preRelease?.attributes?.version || '1.0';
     if (!/^\d{1,4}(\.\d{1,4}){1,2}$/.test(version)) throw Error('Current Apple marketing version needs review.');
@@ -536,7 +534,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       if(await hash(join(exportedApp,'public',relative))!==expected)throw Error('Signed IPA differs from verified web bundle: '+relative);
     }
     result.signedWebFiles = webFiles.length;
-    result.signedIPAVerified = true; save();
+    result.signedIPAVerified = true; result.signedIPASha256 = await hash(ipa); save();
     console.log('Verified the signed IPA. Uploading through Apple altool.');
     run('xcrun',['altool','--upload-app','-f',ipa,'-t','ios','--apiKey',signing.keyId,'--apiIssuer',signing.issuer],{
       log:'upload.log',env:{...process.env,API_PRIVATE_KEYS_DIR:work}
@@ -554,19 +552,11 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       if (['FAILED','INVALID'].includes(result.processingState)) throw Error(`Apple processing returned ${result.processingState}.`);
     }
     result.processingState ||= 'PENDING';
-    // App Store release preparation only. Leave all TestFlight groups and review submissions unchanged.
-    if (result.processingState==='VALID') {
-      try {
-        result.draftBuildSelection = await selectReleaseBuild(apple,result);
-        console.log('App Store Connect iOS 1.0 build selection: '+result.draftBuildSelection+'.');
-      } catch (error) {
-        // The upload has succeeded. Never re-upload a binary to fix an Apple form.
-        result.draftBuildSelection='verify-in-app-store-connect';
-        const reason = /^(?:Apple record check failed|Missing verified release evidence|Review build eligibility|Expected one iOS|Unexpected Apple app|Expected a version|Build selection is occupied|Apple has not confirmed)/.test(error.message) ? error.message : 'Unable to confirm the selection with Apple.';
-        console.warn('iOS 1.0 build selection: '+reason);
-      }
-      save();
-    }
+    // The upload has already succeeded at this point. Never re-upload to fix Apple forms.
+    if (result.processingState !== 'VALID') throw Error('Uploaded. Processing pending. Recheck App Store Connect without uploading again.');
+    result.appStoreEligible = await verifyUploadedBuild(apple,result);
+    result.draftUnchanged = true;
+    save();
     console.log(`Uploaded ${version} (${build}). Apple processing: ${result.processingState}.`);
   }
   result.success = true; save();
