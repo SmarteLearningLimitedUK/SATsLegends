@@ -94,7 +94,54 @@ final class MathariaUITests: XCTestCase {
         app.activate()
         assertPortraitPrompt()
     }
+    // This case is first in the scheme's serial, alphabetical XCTest order.
+    // Its launch must have no route, learner, entitlement or skip-video fixture.
+    private func verifyColdWelcome() -> Bool {
+        XCUIDevice.shared.orientation = .portrait
+        app.launchArguments = []
+        app.launchEnvironment = [:]
+        let began = ProcessInfo.processInfo.systemUptime
+        func elapsed() -> TimeInterval { ProcessInfo.processInfo.systemUptime - began }
+        app.launch()
+        defer { app.terminate() }
+        capture("startup-launched")
+        let skip = app.webViews.buttons["Skip intro"].firstMatch
+        let play = app.webViews.buttons["Play intro"].firstMatch
+        let start = app.webViews.buttons["Start adventure"].firstMatch
+        var sawIntro = false
+        var playRequests = 0
+        var playWasVisible = false
+        while elapsed() < 210 {
+            if !sawIntro && skip.exists && skip.isHittable {
+                sawIntro = true
+                capture("startup-skip-visible")
+                print("QA73 Skip intro visible after \(elapsed())s")
+            }
+            if start.exists && start.isHittable && !skip.exists && app.state == .runningForeground {
+                capture("startup-welcome-ready")
+                print("QA73 Start adventure after \(elapsed())s, Play intro taps \(playRequests)")
+                guard sawIntro, elapsed() <= 210, start.exists, start.isHittable else {
+                    XCTFail("Intro was not observed or Start adventure was not usable within 210 seconds")
+                    return false
+                }
+                return true
+            }
+            let playVisible = play.exists && play.isHittable
+            if playVisible && !playWasVisible && playRequests < 2 {
+                playRequests += 1
+                capture("startup-play-required-\(playRequests)")
+                play.tap()
+            }
+            playWasVisible = playVisible
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        capture("startup-welcome-timeout")
+        XCTFail("No usable Start adventure after \(elapsed())s. Intro seen \(sawIntro), Play intro taps \(playRequests)")
+        return false
+    }
     func testBackFromUprightPromptRestoresIslandControls() {
+        executionTimeAllowance = 480
+        guard verifyColdWelcome() else { return }
         launch("ROTATION_GAME_ROUTE", orientation: .portrait)
         assertPortraitPrompt()
         app.webViews.buttons["Back to island"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
