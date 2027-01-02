@@ -21,7 +21,7 @@ export function selectRuntime(runtimes, requested = 'latest') {
 }
 
 export function completeTestEvidence(summary, gameCases, scope) {
-  const expected = scope === 'rotation' ? 3 : gameCases + 3 + (scope === 'smoke' ? 0 : 6);
+  const expected = ['rotation', 'storekit'].includes(scope) ? 3 : gameCases + 3 + (scope === 'smoke' ? 0 : 6);
   return !!summary && summary.totalTestCount === expected && summary.passedTests === expected &&
     summary.failedTests === 0 && summary.skippedTests === 0;
 }
@@ -37,8 +37,14 @@ async function main() {
   const profile = process.env.QA_DEVICE || 'reference';
   if (!deviceTypes[profile]) throw Error('Unknown device profile.');
   const scope = process.env.QA_SCOPE || 'games';
-  if (!['smoke', 'games', 'all-tiers', 'rotation'].includes(scope)) throw Error('Unknown test scope.');
+  if (!['smoke', 'games', 'all-tiers', 'rotation', 'storekit'].includes(scope)) throw Error('Unknown test scope.');
   const manifest = JSON.parse(readFileSync(process.env.QA_CANDIDATE_MANIFEST || 'variants/matharia/release/device-qa-candidate.json', 'utf8'));
+  if (scope === 'storekit' && (profile !== 'mini' || process.env.QA_IOS !== '27.2' ||
+      manifest.sha256 !== '285fd85f5ab307484d91dda036398f0b2a57cceb9f69bb8b8e85e0cef07a1b8a' ||
+      manifest.internalTestingOnly !== false || manifest.closedBetaOnly !== false ||
+      ['QA_GAMEPLAY_ACCESS_FIXTURE','MATHARIA_QA_ACCESS','MATHARIA_QA_ROUTE','SIMCTL_CHILD_MATHARIA_QA_ACCESS','SIMCTL_CHILD_MATHARIA_QA_ROUTE'].some(k => process.env[k]))) {
+    throw Error('Local StoreKit QA requires the QA73 release candidate and a fresh, unmodified iPhone 13 mini simulator.');
+  }
   const zip = resolve(process.env.CANDIDATE_ZIP || '');
   if (!process.env.CANDIDATE_ZIP || !existsSync(zip)) throw Error('Download the pinned candidate first.');
   const out = resolve(`qa-artifacts/native-device-qa/${profile}`);
@@ -51,6 +57,7 @@ async function main() {
     startedAt: new Date().toISOString(), status: 'running', phase: 'candidate-verification', physicalDeviceVerified: false,
     limitations: ['Simulator does not establish hardware performance, haptics, real payment or Apple sign-in correctness.',
       'Screenshots require visual review; this suite does not automatically certify all text contrast or animation frames.',
+      scope === 'storekit' ? 'Local Xcode StoreKit only. Guest parent check and separate monthly and annual grants on Place Value Panic level 1. No live billing, account, purchase UI, restore or server verification.' :
       scope === 'rotation' ? 'Focused rotation regression only: opening upright, turning back upright during play, background/resume, already-sideways entry and leaving the prompt to usable island controls. No general orientation-lock, game-completion or purchase certification.' : 'Game checks cover launch/help/rotation/background/navigation and available numeric entry, not every winning strategy.']};
   const save = () => writeFileSync(join(out, 'result.json'), JSON.stringify(result, null, 2) + '\n');
   const run = (command, args, {cwd = candidateRoot, log, allowed = false, timeout = scope === 'rotation' ? 900000 : 3600000} = {}) => {
@@ -114,6 +121,10 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     const cases = JSON.parse(readFileSync(join(candidateRoot, 'selected-native-cases.json'), 'utf8'));
     writeFileSync(join(out, 'selected-cases.json'), JSON.stringify(cases, null, 2));
     result.plannedGameCases = cases.length;
+    if (scope === 'storekit') {
+      if (cases.length !== 1 || cases[0].practice !== false || cases[0].route !== '/game/1/5' || cases[0].key !== 'place_value_panic') throw Error('Wrong StoreKit target.');
+      result.storeKitLocalOnly = true;
+    }
     run('plutil', ['-lint', project]);
     device = run('xcrun', ['simctl', 'create', `Matharia QA ${profile}`, type.identifier, runtime.identifier]).stdout;
     result.simulatorUDID = device;
@@ -149,10 +160,11 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       run('xcrun', ['xcresulttool', 'export', 'attachments', '--path', xcresult, '--output-path', join(out, 'screenshots')], {allowed: true});
     }
     run('xcrun', ['simctl', 'spawn', device, 'log', 'show', '--last', '15m', '--style', 'compact', '--predicate', 'process == "App" AND (eventMessage CONTAINS "Matharia access" OR eventMessage CONTAINS "Matharia QA:" OR messageType == error)'], {log: 'app-system.log', allowed: true});
-    result.expectedTests = scope === 'rotation' ? 3 : cases.length + 3 + (scope === 'smoke' ? 0 : 6);
+    result.expectedTests = ['rotation', 'storekit'].includes(scope) ? 3 : cases.length + 3 + (scope === 'smoke' ? 0 : 6);
     const complete = completeTestEvidence(result.tests, cases.length, scope);
     result.status = execution.status === 0 && complete ? 'passed' : 'failed';
-    result.nativeUIFlowChecksPassed = result.status === 'passed';
+    if (scope === 'storekit') result.localStoreKitChecksPassed = result.status === 'passed';
+    else result.nativeUIFlowChecksPassed = result.status === 'passed';
     if (result.status !== 'passed') throw Error('Native XCTest checks failed or required test evidence is incomplete; inspect xcresult and screenshots.');
   } catch (error) {
     if (result.status !== 'unavailable') result.status = 'failed';

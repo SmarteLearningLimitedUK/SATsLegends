@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 
 parser = argparse.ArgumentParser()
 parser.add_argument('candidate', type=Path)
-parser.add_argument('--scope', choices=['smoke', 'games', 'all-tiers', 'rotation'], default='games')
+parser.add_argument('--scope', choices=['smoke', 'games', 'all-tiers', 'rotation', 'storekit'], default='games')
 args = parser.parse_args()
 templates = Path(__file__).resolve().parent
 root = args.candidate.resolve()
@@ -19,7 +19,11 @@ tests = project / 'MathariaUITests'
 tests.mkdir()
 
 catalogue = json.loads((templates / 'catalogue.json').read_text())
-if args.scope == 'rotation':
+local_store = args.scope == 'storekit'
+if local_store:
+    selected = [x for x in catalogue if x['key'] == 'place_value_panic' and x['tier'] == 1 and not x['practice']]
+    assert len(selected) == 1 and selected[0]['route'] == '/game/1/5'
+elif args.scope == 'rotation':
     selected = [x for x in catalogue if x['key'] == 'number_line_ninja' and x['practice']][:1]
 elif args.scope == 'smoke':
     selected = [x for x in catalogue if x['key'] in ['number_line_ninja', 'prime_pop', 'angle_arena'] and x['tier'] == 1 and not x['practice']]
@@ -27,11 +31,16 @@ else:
     selected = [x for x in catalogue if not x['practice'] and (args.scope == 'all-tiers' or x.get('tier') in [1, 5] or x['boss'])]
 assert selected, 'No catalogue cases selected.'
 source_name = 'MathariaRotationPromptTests.swift' if args.scope == 'rotation' else 'MathariaUITests.swift'
+if local_store:
+    source_name = 'MathariaLocalStoreTests.swift'
 source = (templates / source_name).read_text()
 if args.scope == 'rotation':
     source = source.replace('"ROTATION_GAME_ROUTE"', json.dumps(selected[0]['route']))
 methods = '\n'.join(f'    func testGame_{i:03d}_{x["key"]}() throws {{ try exercise(route: "{x["route"]}", title: {json.dumps(x["title"], ensure_ascii=False)}, orientation: "{x["orientation"]}") }}' for i, x in enumerate(selected))
-if args.scope not in ['smoke', 'rotation']:
+if local_store:
+    assert source.count('func test') == 3 and '// GENERATED_GAME_TESTS' not in source
+    methods = ''
+if args.scope not in ['smoke', 'rotation', 'storekit']:
     calm = [('breathing_bloom', 'Breath Bloom', 'portrait'), ('peaceful_pond', 'Peaceful Pond', 'landscape'),
             ('candle_calm', 'Lantern Camp', 'portrait'), ('constellation_connect', 'Star Path', 'portrait'),
             ('leaf_drift', 'Leaf Drift', 'portrait'), ('thought_sort', 'Thought Release', 'portrait')]
@@ -41,6 +50,11 @@ if args.scope not in ['smoke', 'rotation']:
 
 # A local Xcode StoreKit environment, never an App Store transaction or entitlement bypass.
 products = json.loads((root / 'variants/matharia/release/subscriptions.json').read_text())
+if local_store:
+    import plistlib
+    ids = ['com.smartelearning.satslegends.matharia.' + cadence for cadence in ('monthly', 'yearly')]
+    assert [(p['id'], p['period']) for p in products['products']] == list(zip(ids, ['ONE_MONTH', 'ONE_YEAR']))
+    assert sorted(plistlib.loads((project / 'App/Info.plist').read_bytes())['MathariaSubscriptionProductIDs']) == ids
 store = {'identifier': 'MathariaSimulatorOnly', 'nonRenewingSubscriptions': [], 'products': [],
     'settings': {'_applicationInternalID': products['appId'], '_developerTeamID': 'D8L3PZ8Y72',
                  '_failTransactionsEnabled': False, '_locale': 'en_GB', '_storefront': 'GBR'},
@@ -94,7 +108,8 @@ private final class MathariaQATrace: NSObject, WKScriptMessageHandler {
 }
 #endif
 """
-scene.write_text(swift.replace(anchor, anchor + fixture))
+if not local_store:
+    scene.write_text(swift.replace(anchor, anchor + fixture))
 
 def uid(n):
     return f'B46A1105{n:016X}'
